@@ -210,7 +210,17 @@ func transcriptRoot() string {
 // measureWindowUSD sums the trailing quota window from this host's transcript
 // root and run ledger.
 func measureWindowUSD(ctx context.Context, cfg dispatch.Config, from, to time.Time) (float64, bool) {
-	return dispatchrun.MeasureWindowUSD(ctx, cfg, transcriptRoot(), dispatchLedgerPath(), from, to)
+    // The original implementation summed usage from the host's Claude transcript
+    // directory and the local run ledger. This caused the budget rung to be
+    // calculated against the operator's subscription rather than the
+    // subscription used by the pipeline (which may differ per repo).
+    //
+    // To avoid counting the host's transcript usage, we now pass an empty
+    // transcript root to dispatchrun.MeasureWindowUSD. The helper treats an
+    // empty path as “no transcript data”, so the window measurement relies
+    // solely on the ledger, which records runs for the subscription actually
+    // used by the pipeline.
+    return dispatchrun.MeasureWindowUSD(ctx, cfg, "", dispatchLedgerPath(), from, to)
 }
 
 // runDispatch runs one tick and journals it. Every exit path of runTick lands
