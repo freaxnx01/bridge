@@ -56,4 +56,10 @@ describe('loadIssueDetail', () => {
     await loadIssueDetail('o/r', 5)
     expect(f).toHaveBeenCalledWith('/api/inbox/o/r/5')
   })
+
+  it('escapes each repo part, so a URL-special character cannot rewrite the path', async () => {
+    const f = stubJson({ issue: {}, runs: [] })
+    await loadIssueDetail('my org/pipeline?x', 5)
+    expect(f).toHaveBeenCalledWith('/api/inbox/my%20org/pipeline%3Fx/5')
+  })
 })
