@@ -14,9 +14,15 @@
   import { now } from './lib/stores/now.js';
   import { requestToken } from './lib/stores/tokenPrompt.js';
   import { staleSourceCount } from './lib/freshness.js';
+  import { parseHash } from './lib/route.js';
   import architectureSvg from './lib/architecture.svg?raw';
 
-  let area = $state('inbox');
+  // The URL hash is the single source of which area shows, so a link, a
+  // bookmark and Back/Forward all work. An unknown hash is the Inbox, and the
+  // query string — where the repo filter lives — is never rewritten.
+  let route = $state(parseHash(window.location.hash));
+
+  const area = $derived(route.view);
 
   const staleCount = $derived(staleSourceCount($pipeline, $now));
   const inboxCount = $derived(($inbox?.cards ?? []).filter((card) => matches($repoFilter, card)).length);
@@ -55,9 +61,10 @@
   });
 </script>
 
+<svelte:window onhashchange={() => (route = parseHash(window.location.hash))} />
+
 <Header
   {area}
-  onnavigate={(next) => (area = next)}
   {staleCount}
   dispatchPaused={$pipeline?.dispatchPaused ?? false}
   {inboxCount}
@@ -72,7 +79,7 @@
 
 <main>
   {#if area === 'inbox'}
-    <Inbox />
+    <Inbox detail={route.detail} />
   {:else if area === 'pipeline'}
     <Pipeline />
   {:else if area === 'dispatcher'}

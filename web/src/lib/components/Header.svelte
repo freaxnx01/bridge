@@ -1,5 +1,5 @@
 <script>
-  let { area, onnavigate, staleCount = 0, dispatchPaused = false, inboxCount = 0, onToken } = $props();
+  let { area, staleCount = 0, dispatchPaused = false, inboxCount = 0, onToken } = $props();
 
   const placeholders = ['Repos', 'Issues&PRs', 'Integration', 'Stats', 'Infra'];
 </script>
@@ -7,15 +7,17 @@
 <header class="app-header">
   <span class="brand">◆ bridge cockpit</span>
   <nav aria-label="Areas">
-    <button type="button" class="nav" aria-current={area === 'inbox' ? 'page' : undefined} class:active={area === 'inbox'} onclick={() => onnavigate('inbox')}>
+    <!-- Real links, not buttons: an area is addressable, so middle-click,
+         long-press and "copy link" have to work on it. -->
+    <a class="nav" href="#inbox" aria-current={area === 'inbox' ? 'page' : undefined} class:active={area === 'inbox'}>
       Inbox{#if inboxCount > 0}<span class="badge">{inboxCount}</span>{/if}
-    </button>
-    <button type="button" class="nav" aria-current={area === 'pipeline' ? 'page' : undefined} class:active={area === 'pipeline'} onclick={() => onnavigate('pipeline')}>Pipeline</button>
-    <button type="button" class="nav" aria-current={area === 'dispatcher' ? 'page' : undefined} class:active={area === 'dispatcher'} onclick={() => onnavigate('dispatcher')}>Dispatcher</button>
+    </a>
+    <a class="nav" href="#pipeline" aria-current={area === 'pipeline' ? 'page' : undefined} class:active={area === 'pipeline'}>Pipeline</a>
+    <a class="nav" href="#dispatcher" aria-current={area === 'dispatcher' ? 'page' : undefined} class:active={area === 'dispatcher'}>Dispatcher</a>
     {#each placeholders as name (name)}
       <button type="button" class="nav" disabled title="Coming later">{name}</button>
     {/each}
-    <button type="button" class="nav" class:active={area === 'arch'} aria-current={area === 'arch' ? 'page' : undefined} onclick={() => onnavigate('arch')}>Arch</button>
+    <a class="nav" href="#arch" aria-current={area === 'arch' ? 'page' : undefined} class:active={area === 'arch'}>Arch</a>
   </nav>
   <span class="signals">
     {#if staleCount > 0}<span class="signal warn">⚠ {staleCount} source{staleCount === 1 ? '' : 's'} stale</span>{/if}
