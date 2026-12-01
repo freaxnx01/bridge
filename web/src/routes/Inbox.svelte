@@ -7,9 +7,13 @@
   import { inbox, inboxError } from '../lib/stores/inbox.js';
   import { repoFilter, matches, isFiltered } from '../lib/stores/repoFilter.js';
   import { now } from '../lib/stores/now.js';
+  import { detailHash } from '../lib/route.js';
+
+  // Which issue's detail is open comes from the route, not from here, so the
+  // open panel has a URL of its own.
+  let { detail = null } = $props();
 
   let parkedOpen = $state(false);
-  let selected = $state(null);
 
   const data = $derived($inbox);
   const loadError = $derived(data ? null : $inboxError);
@@ -26,6 +30,16 @@
 
   function mine(list) {
     return (list ?? []).filter((card) => matches($repoFilter, card));
+  }
+
+  // Opening and closing navigate: both push a history entry, so Back undoes
+  // exactly the step the operator just took.
+  function open(card) {
+    window.location.hash = detailHash(card.repo, card.number);
+  }
+
+  function close() {
+    window.location.hash = '#inbox';
   }
 
   function cardKey(card) {
@@ -59,9 +73,9 @@
       <ul class="cards">
         {#each cards as card (cardKey(card))}
           {#if card.kind === 'merge'}
-            <MergeCard {card} now={$now} onopen={(c) => (selected = c)} />
+            <MergeCard {card} now={$now} onopen={open} />
           {:else}
-            <InboxCard {card} now={$now} onopen={(c) => (selected = c)} />
+            <InboxCard {card} now={$now} onopen={open} />
           {/if}
         {/each}
       </ul>
@@ -74,7 +88,7 @@
       {#if parkedOpen}
         <ul class="cards">
           {#each parked as card (cardKey(card))}
-            <InboxCard {card} now={$now} onopen={(c) => (selected = c)} />
+            <InboxCard {card} now={$now} onopen={open} />
           {/each}
         </ul>
       {/if}
@@ -88,7 +102,7 @@
     {:else}
       <ul class="lines">
         {#each waiting as card (cardKey(card))}
-          <WaitLine {card} now={$now} onopen={(c) => (selected = c)} />
+          <WaitLine {card} now={$now} onopen={open} />
         {/each}
       </ul>
     {/if}
@@ -101,8 +115,8 @@
     <p class="warn" role="status">⚠ {errorLabel(key)}: {issueRef(key)} — {message}</p>
   {/each}
 
-  {#if selected}
-    <IssueDetail repo={selected.repo} number={selected.number} onclose={() => (selected = null)} />
+  {#if detail}
+    <IssueDetail repo={detail.repo} number={detail.number} onclose={close} />
   {/if}
 </div>
 

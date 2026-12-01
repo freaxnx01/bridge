@@ -28,7 +28,7 @@ vi.mock('./lib/stores/inbox.js', () => ({
   inboxError: writable(null),
   loadInbox: vi.fn(),
   startInboxPolling: vi.fn(() => () => {}),
-  loadIssueDetail: vi.fn(),
+  loadIssueDetail: vi.fn(async (repo, number) => ({ issue: { repo, number, title: 't', labels: [] }, runs: [] })),
 }))
 
 // The real initRepoFilter would re-seed the store from the URL on mount and
@@ -149,6 +149,30 @@ describe('App', () => {
 
     await go('#arch')
     expect(screen.queryByRole('button', { name: 'All repos ▾' })).toBeNull()
+  })
+
+  it('opens the issue detail from a deep link', async () => {
+    window.location.hash = '#inbox/o/r/1'
+    const { default: App } = await import('./App.svelte')
+    render(App)
+    expect(await screen.findByRole('dialog', { name: 'r#1' })).toBeTruthy()
+  })
+
+  it('closes the detail when the hash returns to #inbox', async () => {
+    window.location.hash = '#inbox/o/r/1'
+    const { default: App } = await import('./App.svelte')
+    render(App)
+    await screen.findByRole('dialog')
+    await go('#inbox')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('makes no detail request for a malformed detail hash', async () => {
+    const { loadIssueDetail } = await import('./lib/stores/inbox.js')
+    window.location.hash = '#inbox/o/r/x'
+    const { default: App } = await import('./App.svelte')
+    render(App)
+    expect(loadIssueDetail).not.toHaveBeenCalled()
   })
 
   it('keeps the Architecture section reachable via the nav with the inlined SVG', async () => {
