@@ -19,10 +19,10 @@
 - `internal/dispatch` reads no environment variable. The env override lives in `cmd/bridge`.
 - `Eligible`'s signature does not change.
 - No new forge client method: fetch threads with the existing `GetIssue`.
-- Two existing tests change on purpose, because the spec adds comment reads for dispatch-eligible issues:
+- Some existing test fixtures change on purpose, because the spec adds comment reads for dispatch-eligible issues:
   - `TestCollector_CollectIssues_CommentsOnlyForWiredGithubCandidates` (`internal/cockpit/collector_test.go`) now expects `o/a#1` as well (Task 6).
-  - `TestRunDispatch_FullPipeline_AppliesOnlyEligibleLabel` (`cmd/bridge/dispatch_test.go`) gains handlers for `GET /repos/freaxnx01/bridge/issues/41` and `GET /repos/freaxnx01/bridge/issues/41/comments` (Task 4).
-  If any other existing test fails, fix the implementation, not the test.
+  - Every fake GitHub server that `runDispatch` hits and that serves the eligible issue #41 gains two handlers, `GET /repos/freaxnx01/bridge/issues/41` (the issue JSON) and `GET /repos/freaxnx01/bridge/issues/41/comments` (`[]`), placed before its `default:` (Task 4). These are the servers in `TestRunDispatch_FullPipeline_AppliesOnlyEligibleLabel`, `TestRunDispatchBooksTheRunWhenTheCommentFails` and `TestRunDispatchPersistsStateWhenTheLedgerWriteFails` (`cmd/bridge/dispatch_test.go`), `newJournalGithub` (`cmd/bridge/dispatch_journal_test.go`), and the shared fake server in `cmd/bridge/dispatch_retry_test.go` (serve `eligibleIssueJSON` for the issue path).
+  Change nothing else in those tests. If any other existing test fails, fix the implementation, not the test.
 - After every task: `gofmt -l .` empty, `go vet ./...` clean, `go test -race ./...` green for the touched packages; full `just test` before the PR.
 
 ## Review Focus
@@ -40,7 +40,7 @@
 - Modify: `internal/dispatch/config.go` (default 2), `internal/dispatch/config_test.go`
 - Modify: `internal/dispatch/tick.go` (`RepoInput` fields)
 - Modify: `internal/dispatch/evaluate.go`, `internal/dispatch/evaluate_test.go`
-- Modify: `cmd/bridge/dispatch.go` (config loader, `fetchRepoInputs`, retry call), `cmd/bridge/dispatch_test.go`
+- Modify: `cmd/bridge/dispatch.go` (config loader, `fetchRepoInputs`, retry call), `cmd/bridge/dispatch_test.go`, `cmd/bridge/dispatch_journal_test.go` (fixture handlers only)
 - Modify: `cmd/bridge/pipeline.go` (config loader)
 - Modify: `cmd/bridge/dispatch_retry.go`, `cmd/bridge/dispatch_retry_test.go`
 - Modify: `internal/cockpit/collector.go`, `internal/cockpit/collector_test.go`
@@ -304,7 +304,7 @@ func TestEvaluate_FreshIssueAtAttemptCap_SkippedWithoutSpendingSlot(t *testing.T
 	repos := evalRepo()
 	repos[0].Comments = map[int][]forge.Comment{1: {attemptReport("30"), attemptReport("12")}}
 
-	tick := Evaluate(TickInput{Repos: repos, Config: nightOnlyConfig(), Now: tickAt(14, 0), Mode: GateNone})
+	tick := Evaluate(TickInput{Repos: repos, Config: nightOnlyConfig(), Now: tickAt(22, 0), Mode: GateNone})
 
 	if d := decisionFor(t, tick, 1); d.Dispatch || d.Reason != "attempt cap 2/2" {
 		t.Errorf("#1 = %+v, want skip with attempt cap 2/2", d)
@@ -319,7 +319,7 @@ func TestEvaluate_FreshIssueBelowCap_Dispatches(t *testing.T) {
 	repos := evalRepo()
 	repos[0].Comments = map[int][]forge.Comment{1: {attemptReport("30")}}
 
-	tick := Evaluate(TickInput{Repos: repos, Config: nightOnlyConfig(), Now: tickAt(14, 0), Mode: GateNone})
+	tick := Evaluate(TickInput{Repos: repos, Config: nightOnlyConfig(), Now: tickAt(22, 0), Mode: GateNone})
 
 	if d := decisionFor(t, tick, 1); !d.Dispatch {
 		t.Errorf("#1 = %+v, want dispatch", d)
@@ -330,7 +330,7 @@ func TestEvaluate_FreshIssueCommentsUnreadable_Skipped(t *testing.T) {
 	repos := evalRepo()
 	repos[0].CommentErrs = map[int]string{1: "boom"}
 
-	tick := Evaluate(TickInput{Repos: repos, Config: nightOnlyConfig(), Now: tickAt(14, 0), Mode: GateNone})
+	tick := Evaluate(TickInput{Repos: repos, Config: nightOnlyConfig(), Now: tickAt(22, 0), Mode: GateNone})
 
 	if d := decisionFor(t, tick, 1); d.Dispatch || d.Reason != "comments unreadable" {
 		t.Errorf("#1 = %+v, want skip with comments unreadable", d)
@@ -343,7 +343,7 @@ func TestEvaluate_MaxAttemptsZero_IgnoresCap(t *testing.T) {
 	cfg := nightOnlyConfig()
 	cfg.Limits.MaxAttempts = 0
 
-	tick := Evaluate(TickInput{Repos: repos, Config: cfg, Now: tickAt(14, 0), Mode: GateNone})
+	tick := Evaluate(TickInput{Repos: repos, Config: cfg, Now: tickAt(22, 0), Mode: GateNone})
 
 	if d := decisionFor(t, tick, 1); !d.Dispatch {
 		t.Errorf("#1 = %+v, want dispatch with the cap off", d)
@@ -354,7 +354,7 @@ func TestEvaluate_CappedSkip_HasLaneResolved(t *testing.T) {
 	repos := evalRepo()
 	repos[0].Comments = map[int][]forge.Comment{1: {attemptReport("30"), attemptReport("12")}}
 
-	tick := Evaluate(TickInput{Repos: repos, Config: nightOnlyConfig(), Now: tickAt(14, 0), Mode: GateNone})
+	tick := Evaluate(TickInput{Repos: repos, Config: nightOnlyConfig(), Now: tickAt(22, 0), Mode: GateNone})
 
 	if d := decisionFor(t, tick, 1); d.Candidate.Lane.Name != "default" {
 		t.Errorf("lane = %q, want default", d.Candidate.Lane.Name)
@@ -670,9 +670,9 @@ func TestFillCandidateComments_ReadError_Recorded(t *testing.T) {
 }
 ```
 
-Add an end-to-end test next to `TestRunDispatch_FullPipeline_AppliesOnlyEligibleLabel`, built the same way (copy its setup), named `TestRunDispatch_FullPipeline_SkipsIssueAtAttemptCap`: the issue list returns only #41 (eligible); `GET /repos/freaxnx01/bridge/issues/41` returns `{"number":41,"title":"t","body":"b","labels":[]}`; `GET /repos/freaxnx01/bridge/issues/41/comments` returns two `github-actions[bot]` comments whose bodies are `"## ai-implement run\n\n**Turns:** 30 · **Cost:** $2.00"`; any `POST` is a `t.Errorf`. Assert `runDispatch` returns nil and the output contains `attempt cap 2/2`.
+Add an end-to-end test next to `TestRunDispatch_FullPipeline_AppliesOnlyEligibleLabel`, built the same way (copy its setup), named `TestRunDispatch_FullPipeline_SkipsIssueAtAttemptCap`: the issue list returns only #41 (eligible); `GET /repos/freaxnx01/bridge/issues/41` returns `{"number":41,"title":"t","body":"b","labels":[]}`; `GET /repos/freaxnx01/bridge/issues/41/comments` returns two comments with `"user":{"login":"github-actions[bot]"}` whose bodies are `"## ai-implement run\n\n**Turns:** 30 · **Cost:** $2.00"`; any `POST` is a `t.Errorf`. Assert `runDispatch` returns nil and the output contains `SKIP (attempt cap 2/2)` (`renderDecisions` prints a skip as `SKIP (<reason>)` via `decisionStatus`).
 
-In the existing `TestRunDispatch_FullPipeline_AppliesOnlyEligibleLabel`, add (on purpose, see Global Constraints) two cases before `default:`:
+In each fake server listed in Global Constraints, add (on purpose) two cases before `default:`:
 
 ```go
 		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/issues/41":
@@ -730,7 +730,7 @@ Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add cmd/bridge/dispatch.go cmd/bridge/dispatch_test.go
+git add cmd/bridge/dispatch.go cmd/bridge/dispatch_test.go cmd/bridge/dispatch_journal_test.go cmd/bridge/dispatch_retry_test.go
 git commit -m "feat(dispatch): read eligible issues' threads for the attempt cap"
 ```
 
