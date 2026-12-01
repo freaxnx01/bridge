@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Cockpit **deep links**: every area has a URL — `#inbox`, `#pipeline`,
+  `#dispatcher`, `#arch`, and `#inbox/<owner>/<repo>/<n>` for one issue's
+  detail. The header entries are real links, Back/Forward work, and an unknown
+  hash shows the Inbox. A deep link to an issue that is not an inbox candidate
+  says "Not in the inbox." and makes no extra forge call. The repo filter's
+  query string combines with any hash. Hash routing only — no router
+  dependency, no server route. (#411)
 - Cockpit merge card: read-only per-file **diff** behind `[diff ▸]`, loaded on
   tap from the new `GET /api/inbox/diff` — the only token-guarded read, because
   it is the only one that serves source code. Answers only for an issue the

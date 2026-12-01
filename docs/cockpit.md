@@ -12,6 +12,26 @@ shows what the dispatch timer picked, or would have picked, and why (see
 and [`2026-11-11-issue-inbox-design.md`](superpowers/specs/2026-11-11-issue-inbox-design.md),
 wireframes and flows: [`docs/design/cockpit/`](design/cockpit/).
 
+## URLs
+
+Every area is addressable by the URL hash, so a link from a report, a
+notification or a Telegram message opens the place that needs attention —
+on a phone as well as on a PC. Back and Forward work.
+
+| Hash | View |
+|---|---|
+| `#inbox`, `''`, `#`, anything unknown | Inbox |
+| `#pipeline` | Pipeline board |
+| `#dispatcher` | Dispatcher |
+| `#arch` | Architecture |
+| `#inbox/<owner>/<repo>/<n>` (`n` a positive integer) | Inbox with that issue's detail open |
+
+- An unknown hash shows the Inbox.
+- The detail route shows "Not in the inbox." when the issue is not an inbox
+  candidate (the endpoint answers 404), and makes no extra forge call.
+- The repo filter's query string combines with any hash, e.g.
+  `/?repo=github:o/r#pipeline`.
+
 ## Inbox
 
 The unit of work is the **issue**. Since the pipeline posts a run marker on every
@@ -54,7 +74,7 @@ A card shows `repo#n`, the title, the reason, and — when the issue has a marke
 marker's `posted`, or the issue's `updated` when there is none. Tapping a card or
 a waiting line opens the issue detail: every trusted marker on the issue, newest
 first, read live unless the collector already read that thread in the last
-minute. Esc or ← closes it.
+minute. Esc or ← returns to `#inbox`.
 
 ### Merge cards
 
