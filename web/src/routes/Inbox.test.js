@@ -27,11 +27,11 @@ const card = (over = {}) => ({
 const cardA = (over = {}) => card({ repo: 'o/a', number: 1, title: 'card a', ...over })
 const cardB = (over = {}) => card({ repo: 'p/b', number: 2, title: 'card b', ...over })
 
-async function renderInbox(data, error = null) {
+async function renderInbox(data, error = null, detail = null) {
   inbox.set(data)
   inboxError.set(error)
   const { default: Inbox } = await import('./Inbox.svelte')
-  return render(Inbox)
+  return render(Inbox, { detail })
 }
 
 describe('Inbox', () => {
@@ -40,6 +40,7 @@ describe('Inbox', () => {
     inbox.set(null)
     inboxError.set(null)
     clearFilter()
+    window.location.hash = ''
   })
 
   describe('repo filter', () => {
@@ -138,42 +139,26 @@ describe('Inbox', () => {
     expect(screen.getByText(/500 Internal Server Error/)).toBeTruthy()
   })
 
-  it('opens the issue detail from a card and closes it on Escape', async () => {
+  it('puts the issue into the hash when a card is opened', async () => {
     await renderInbox({ cards: [card()], waiting: [], parked: [] })
+    await fireEvent.click(screen.getByRole('button', { name: /bridge#412/ }))
+    expect(window.location.hash).toBe('#inbox/freaxnx01/bridge/412')
+  })
 
-    await fireEvent.click(screen.getAllByRole('button')[0])
+  it('puts the issue into the hash when a waiting line is opened', async () => {
+    await renderInbox({ cards: [], waiting: [card({ number: 412, kind: 'wait', reason: 'running' })], parked: [] })
+    await fireEvent.click(screen.getByRole('button', { name: /bridge#412/ }))
+    expect(window.location.hash).toBe('#inbox/freaxnx01/bridge/412')
+  })
+
+  it('shows the detail the route names and goes back to #inbox on Escape and ←', async () => {
+    await renderInbox({ cards: [card()], waiting: [], parked: [] }, null, { repo: 'freaxnx01/bridge', number: 412 })
     expect(await screen.findByRole('dialog', { name: 'bridge#412' })).toBeTruthy()
-
     await fireEvent.keyDown(window, { key: 'Escape' })
-    expect(screen.queryByRole('dialog')).toBeNull()
-  })
-
-  it('switches the open detail to the card opened next', async () => {
-    await renderInbox({
-      cards: [card(), card({ number: 500, title: 'fix(api): y' })],
-      waiting: [],
-      parked: [],
-    })
-
-    await fireEvent.click(screen.getByRole('button', { name: /bridge#412/ }))
-    expect(await screen.findByText('title 412')).toBeTruthy()
-
-    await fireEvent.click(screen.getByRole('button', { name: /bridge#500/ }))
-
-    expect(await screen.findByRole('dialog', { name: 'bridge#500' })).toBeTruthy()
-    expect(await screen.findByText('title 500')).toBeTruthy()
-    expect(screen.queryByText('title 412')).toBeNull()
-  })
-
-  it('opens the issue detail from a waiting line too', async () => {
-    await renderInbox({
-      cards: [],
-      waiting: [card({ number: 412, kind: 'wait', reason: 'running' })],
-      parked: [],
-    })
-
-    await fireEvent.click(screen.getByRole('button', { name: /bridge#412/ }))
-    expect(await screen.findByRole('dialog', { name: 'bridge#412' })).toBeTruthy()
+    expect(window.location.hash).toBe('#inbox')
+    window.location.hash = '#inbox/freaxnx01/bridge/412'
+    await fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(window.location.hash).toBe('#inbox')
   })
 })
 
@@ -183,6 +168,7 @@ describe('Inbox merge cards', () => {
     inbox.set(null)
     inboxError.set(null)
     clearFilter()
+    window.location.hash = ''
   })
 
   const mergeCard = () =>
