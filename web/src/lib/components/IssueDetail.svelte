@@ -7,7 +7,9 @@
   let { repo, number, onclose } = $props();
 
   let detail = $state(null);
-  let failed = $state(false);
+  // null = fine, 'missing' = the issue is not an inbox candidate (the endpoint
+  // answers 404), 'error' = anything else went wrong.
+  let failure = $state(null);
 
   const ref = $derived(shortRef({ repo, number }));
   const labels = $derived((detail?.issue?.labels ?? []).join(', '));
@@ -18,14 +20,14 @@
   $effect(() => {
     const wanted = { repo, number };
     detail = null;
-    failed = false;
+    failure = null;
     let current = true;
     loadIssueDetail(wanted.repo, wanted.number).then(
       (loaded) => {
         if (current) detail = loaded;
       },
-      () => {
-        if (current) failed = true;
+      (err) => {
+        if (current) failure = err?.status === 404 ? 'missing' : 'error';
       },
     );
     return () => {
@@ -56,7 +58,9 @@
   </header>
   {#if labels}<p class="labels">labels: {labels}</p>{/if}
 
-  {#if failed}
+  {#if failure === 'missing'}
+    <p class="muted" role="status">Not in the inbox.</p>
+  {:else if failure === 'error'}
     <p class="error" role="alert">Could not load issue.</p>
   {:else if !detail}
     <p class="muted">Loading…</p>

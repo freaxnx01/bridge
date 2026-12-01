@@ -18,6 +18,10 @@ function stubDetail(body) {
   return f
 }
 
+function stubStatus(status, statusText) {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status, statusText, json: async () => ({}) })))
+}
+
 const detail = (runs) => ({
   issue: { repo: 'freaxnx01/bridge', number: 412, title: 'fix(nav): x', url: 'u', labels: ['ai:failed'] },
   runs,
@@ -130,5 +134,19 @@ describe('IssueDetail', () => {
     stubDetail(detail([]))
     render(IssueDetail, { repo: 'freaxnx01/bridge', number: 412, onclose: () => {} })
     expect(screen.getByRole('dialog', { name: 'bridge#412' })).toBeTruthy()
+  })
+
+  it('says the issue is not in the inbox when the endpoint answers 404', async () => {
+    stubStatus(404, 'Not Found')
+    render(IssueDetail, { repo: 'freaxnx01/bridge', number: 412, onclose: () => {} })
+    expect(await screen.findByText('Not in the inbox.')).toBeTruthy()
+    expect(screen.queryByText('Could not load issue.')).toBeNull()
+  })
+
+  it('keeps the generic error for any other failure', async () => {
+    stubStatus(502, 'Bad Gateway')
+    render(IssueDetail, { repo: 'freaxnx01/bridge', number: 412, onclose: () => {} })
+    expect(await screen.findByText('Could not load issue.')).toBeTruthy()
+    expect(screen.queryByText('Not in the inbox.')).toBeNull()
   })
 })
