@@ -12,12 +12,12 @@ const noFilter = { forge: '', owner: '', repos: [] }
 
 // fakeWin is the slice of `window` the store touches: a location, a
 // replaceState spy and a localStorage that can be made to throw.
-function fakeWin({ search = '', stored = null, throws = false } = {}) {
+function fakeWin({ search = '', hash = '', stored = null, throws = false } = {}) {
   const calls = []
   const data = new Map()
   if (stored !== null) data.set('bridge.repoFilter', stored)
   return {
-    location: { pathname: '/', search, hash: '' },
+    location: { pathname: '/', search, hash },
     history: { replaceState: vi.fn((state, title, url) => calls.push(url)) },
     localStorage: {
       getItem: (k) => {
@@ -193,6 +193,18 @@ describe('initRepoFilter', () => {
     const win = fakeWin({ stored: '{"forge":"github","owner":"o","repos":["github:o/a"]}' })
     const stop = initRepoFilter(win)
     expect(get(repoFilter)).toEqual({ forge: 'github', owner: 'o', repos: ['github:o/a'] })
+    stop()
+  })
+
+  // The filter owns the query, the route owns the hash: the URL carries both,
+  // so a deep link into an area survives a filter change and vice versa.
+  it('keeps the hash of the view it rewrites the query of', () => {
+    const win = fakeWin({ search: '?repo=github:o/r', hash: '#pipeline' })
+    const stop = initRepoFilter(win)
+    expect(win.urls.at(-1)).toBe('/?repo=github%3Ao%2Fr#pipeline')
+
+    setForge('ado')
+    expect(win.urls.at(-1)).toBe('/?forge=ado#pipeline')
     stop()
   })
 

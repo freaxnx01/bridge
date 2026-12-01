@@ -19,6 +19,13 @@ describe('parseHash', () => {
     'treats the malformed detail hash %j as the plain inbox', (hash) => {
       expect(parseHash(hash)).toEqual({ view: 'inbox', detail: null })
     })
+
+  // A hash is untrusted input: an escaped separator or a `..` must not survive
+  // the split and reach the detail endpoint's path.
+  it.each(['#inbox/o/..%2F..%2Fpipeline%3F/1', '#inbox/..%2F..%2Fpipeline/r/1', '#inbox/o/../1', '#inbox/../r/1'])(
+    'rejects the path-smuggling detail hash %j', (hash) => {
+      expect(parseHash(hash)).toEqual({ view: 'inbox', detail: null })
+    })
 })
 
 describe('detailHash', () => {
@@ -29,5 +36,10 @@ describe('detailHash', () => {
   it('round-trips segments with URL-special characters', () => {
     const repo = 'my org/a#b'
     expect(parseHash(detailHash(repo, 7))).toEqual({ view: 'inbox', detail: { repo, number: 7 } })
+  })
+
+  it('leaves a repo without a slash ownerless instead of cutting its name', () => {
+    expect(detailHash('bridge', 5)).toBe('#inbox//bridge/5')
+    expect(parseHash(detailHash('bridge', 5))).toEqual({ view: 'inbox', detail: null })
   })
 })

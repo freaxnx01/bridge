@@ -74,7 +74,9 @@ A card shows `repo#n`, the title, the reason, and — when the issue has a marke
 marker's `posted`, or the issue's `updated` when there is none. Tapping a card or
 a waiting line opens the issue detail: every trusted marker on the issue, newest
 first, read live unless the collector already read that thread in the last
-minute. Esc or ← returns to `#inbox`.
+minute. Esc or ← returns to `#inbox`: closing pops the entry opening pushed, so
+Back after a close leads where the operator came from rather than re-opening
+the detail.
 
 ### Merge cards
 

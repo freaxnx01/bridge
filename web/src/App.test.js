@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/svelte'
+import { render, screen, fireEvent } from '@testing-library/svelte'
 import { tick } from 'svelte'
 import { writable } from 'svelte/store'
 import { repoFilter, clearFilter } from './lib/stores/repoFilter.js'
@@ -116,11 +116,17 @@ describe('App', () => {
     expect(screen.getByText('Nothing needs you.')).toBeTruthy()
   })
 
-  it('keeps the repo filter query when the hash picks a view', async () => {
+  // That the filter query and the hash coexist is initRepoFilter's doing, and
+  // this suite stubs it out; repoFilter.test.js covers the rewrite itself.
+  // What is App's own is that routing never touches the query.
+  it('never rewrites the query string while the hash picks a view', async () => {
     window.history.replaceState(null, '', '/?repo=github:o/r#pipeline')
     const { default: App } = await import('./App.svelte')
     render(App)
     expect(screen.getByText(/RUNNING NOW/)).toBeTruthy()
+    expect(window.location.search).toBe('?repo=github:o/r')
+
+    await go('#inbox')
     expect(window.location.search).toBe('?repo=github:o/r')
   })
 
@@ -165,6 +171,34 @@ describe('App', () => {
     await screen.findByRole('dialog')
     await go('#inbox')
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('pops the pushed entry when a detail opened from a card is closed', async () => {
+    inbox.set({ cards: [card(1)], waiting: [], parked: [] })
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
+    const { default: App } = await import('./App.svelte')
+    render(App)
+    await fireEvent.click(screen.getByRole('button', { name: /r#1/ }))
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await tick()
+    await screen.findByRole('dialog', { name: 'r#1' })
+
+    await fireEvent.keyDown(window, { key: 'Escape' })
+    expect(back).toHaveBeenCalledTimes(1)
+    back.mockRestore()
+  })
+
+  it('sets the hash when a detail reached by deep link is closed, with no entry of ours to pop', async () => {
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
+    window.location.hash = '#inbox/o/r/1'
+    const { default: App } = await import('./App.svelte')
+    render(App)
+    await screen.findByRole('dialog')
+
+    await fireEvent.keyDown(window, { key: 'Escape' })
+    expect(back).not.toHaveBeenCalled()
+    expect(window.location.hash).toBe('#inbox')
+    back.mockRestore()
   })
 
   it('makes no detail request for a malformed detail hash', async () => {

@@ -32,13 +32,23 @@
     return (list ?? []).filter((card) => matches($repoFilter, card));
   }
 
-  // Opening and closing navigate: both push a history entry, so Back undoes
-  // exactly the step the operator just took.
+  // Opening pushes a history entry, so Back closes the panel again. Closing
+  // pops that entry instead of pushing a second one — otherwise Back right
+  // after a close would re-open the detail rather than take the operator back
+  // to where they came from. A detail reached by deep link has no entry of
+  // ours behind it, so there closing sets the hash.
+  let openedFromCard = false;
+
   function open(card) {
+    openedFromCard = true;
     window.location.hash = detailHash(card.repo, card.number);
   }
 
   function close() {
+    if (openedFromCard) {
+      window.history.back();
+      return;
+    }
     window.location.hash = '#inbox';
   }
 

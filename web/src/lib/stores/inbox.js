@@ -16,7 +16,17 @@ export async function loadInbox() {
 
 // loadIssueDetail reads one issue's run history live. repo is "owner/name".
 export function loadIssueDetail(repo, number) {
-  return apiGet(`/api/inbox/${repo}/${number}`)
+  return apiGet(`/api/inbox/${detailPath(repo)}/${number}`)
+}
+
+// detailPath escapes the repo into the endpoint's `{owner}/{name}` pair, so a
+// part carrying a `/`, `?` or `#` names a repo instead of rewriting the
+// request path — the repo can reach here from the URL hash. Escaping leaves a
+// `..` part intact, which is why parseHash rejects one at the boundary.
+function detailPath(repo) {
+  const cut = repo.lastIndexOf('/')
+  const owner = cut < 0 ? '' : repo.slice(0, cut)
+  return `${encodeURIComponent(owner)}/${encodeURIComponent(repo.slice(cut + 1))}`
 }
 
 sseEvent.subscribe((ev) => {
