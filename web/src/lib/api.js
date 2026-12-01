@@ -1,6 +1,12 @@
+// get reads an open endpoint. Its failure carries the status, so a caller can
+// tell "the server does not have this" from "the server broke".
 export async function get(path) {
   const res = await fetch(path)
-  if (!res.ok) throw new Error(`${path}: ${res.status} ${res.statusText}`)
+  if (!res.ok) {
+    const err = new Error(`${path}: ${res.status} ${res.statusText}`)
+    err.status = res.status
+    throw err
+  }
   return res.json()
 }
 
