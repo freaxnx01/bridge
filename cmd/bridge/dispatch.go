@@ -353,7 +353,12 @@ func fetchRepoInputs(ctx context.Context) ([]dispatch.RepoInput, error) {
 			}
 			continue
 		}
-		fillCandidateComments(ctx, gh, &in)
+		// A --retry-only tick returns before ApplyAttemptCap, so it never reads
+		// these threads — filling them would buy nothing and cost one GetIssue
+		// per eligible issue per tick. The retry pass reads its own.
+		if !dispatchRetryOnly {
+			fillCandidateComments(ctx, gh, &in)
+		}
 		out = append(out, in)
 	}
 	if len(out) == 0 && firstErr != nil {

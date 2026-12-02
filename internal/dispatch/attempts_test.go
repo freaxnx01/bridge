@@ -58,6 +58,30 @@ func TestAttemptCount_ReportsWithoutMarker_Counted(t *testing.T) {
 	}
 }
 
+// The heading is recognised on its own line, not as the body's prefix: a report
+// that gains a preamble or a leading blank line must still count, because an
+// unrecognised heading reads as zero attempts and the cap never fires.
+func TestAttemptCount_HeadingNotAtBodyStart_Counted(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want int
+	}{
+		{"leading blank line", "\n" + report("31", "2.40"), 1},
+		{"preamble before the heading", "_run 3 of 3_\n\n" + report("31", "2.40"), 1},
+		{"leading blank line, non-start", "\n" + report("0", "0.00"), 0},
+		{"heading quoted in a blockquote", "> ## ai-implement run\n\n**Turns:** 31 · **Cost:** $2.40", 0},
+		{"paused report after a blank line", "\n## ai-implement paused\n\n**Turns:** 3 · **Cost:** $0.10", 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := AttemptCount([]forge.Comment{bot(c.body)}); got != c.want {
+				t.Errorf("AttemptCount = %d, want %d", got, c.want)
+			}
+		})
+	}
+}
+
 func TestAttemptCount_NoComments_Zero(t *testing.T) {
 	if got := AttemptCount(nil); got != 0 {
 		t.Errorf("AttemptCount(nil) = %d", got)
