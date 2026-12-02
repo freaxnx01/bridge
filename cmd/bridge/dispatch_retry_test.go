@@ -324,12 +324,15 @@ func TestDecisionsJSON_Kind(t *testing.T) {
 	}
 }
 
-// writeLog records every forge write the tick performs, in order. The handler
-// runs on the server's goroutine, so the mutex is what keeps -race quiet.
+// writeLog records every forge call the tick performs, in order: writes with
+// their bodies, and reads by path so a test can assert a request the tick must
+// *not* make. The handler runs on the server's goroutine, so the mutex is what
+// keeps -race quiet.
 type writeLog struct {
 	mu     sync.Mutex
 	calls  []string
 	bodies []string
+	reads  []string
 }
 
 func (l *writeLog) add(call, body string) {
@@ -339,10 +342,22 @@ func (l *writeLog) add(call, body string) {
 	l.bodies = append(l.bodies, body)
 }
 
+func (l *writeLog) addRead(call string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.reads = append(l.reads, call)
+}
+
 func (l *writeLog) snapshot() ([]string, []string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return slices.Clone(l.calls), slices.Clone(l.bodies)
+}
+
+func (l *writeLog) readSnapshot() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.reads)
 }
 
 // retryFixture is one fake repo's state: what the listing, the comment thread
@@ -410,7 +425,9 @@ func newRetryGithub(t *testing.T, f retryFixture) (*httptest.Server, *writeLog) 
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		call := r.Method + " " + r.URL.Path
-		if r.Method != "GET" {
+		if r.Method == "GET" {
+			log.addRead(call)
+		} else {
 			body, _ := io.ReadAll(r.Body)
 			log.add(call, string(body))
 			if call == f.failWrite {
@@ -582,6 +599,13 @@ func TestRunDispatch_RetryOnly_SkipsEligibleNewIssue(t *testing.T) {
 	}
 	if len(calls) != 5 {
 		t.Errorf("the retry still runs in full: %v", calls)
+	}
+	// The attempt cap is never applied on a --retry-only tick, so reading a
+	// fresh candidate's thread for it would be a GetIssue spent for nothing.
+	for _, c := range log.readSnapshot() {
+		if strings.Contains(c, "/issues/41") {
+			t.Errorf("--retry-only must not read a fresh candidate's thread: %v", c)
+		}
 	}
 	if strings.Contains(out, "#41") {
 		t.Errorf("a new candidate must not even be listed:\n%s", out)

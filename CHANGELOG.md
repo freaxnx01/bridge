@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `bridge dispatch`: **attempt cap** — a candidate whose prior pipeline attempts
+  already reached the cap is skipped with `attempt cap N/M` instead of being
+  dispatched into a run `check-attempt-cap.sh` parks the same minute. Attempts
+  are counted exactly as the pipeline counts them (`## ai-implement run` reports
+  by `github-actions[bot]`, minus non-starts), for both fresh and retry
+  candidates; a fresh candidate whose thread cannot be read is skipped with
+  `comments unreadable`. The cap is `limits.max_attempts` (default `2`, `0`
+  disables), overridden by `BRIDGE_DISPATCH_MAX_ATTEMPTS`. The cockpit's preview
+  reads the same threads, so its Ready badges match the tick. (#400)
 - Cockpit **deep links**: every area has a URL — `#inbox`, `#pipeline`,
   `#dispatcher`, `#arch`, and `#inbox/<owner>/<repo>/<n>` for one issue's
   detail. The header entries are real links, Back/Forward work, and an unknown

@@ -85,6 +85,8 @@ A candidate at the cap — fresh or from the retry pass — is skipped with reas
 
 The cap value is `limits.max_attempts` (default `2`, matching agent-workflow's default), overridden by the `BRIDGE_DISPATCH_MAX_ATTEMPTS` environment variable — set that to the pipeline's `MAX_ATTEMPTS` when a repo raises it. `0` disables the check entirely; a value that is set but not a non-negative integer is a config load error naming the variable.
 
+**What the operator gives up.** A capped *retry* candidate is refused before the label swap, so the pipeline never runs and never parks it: the issue keeps `ai-implement` + `ai:failed`, is re-evaluated (and re-skipped) every tick, and the `attempt cap N/M` reason appears only in `--dry-run` / `--json` / the journal. Before the cap, such an issue was dispatched once more and came back labelled `parked`, which is what made it visible in the cockpit — a capped issue is not a gate candidate, so it gets no Ready-column badge either. The trade is deliberate (changing the inbox's retry cards is out of scope here): a wasted run per tick-worth of attention bought one label. Until the cockpit surfaces it, the journal is where these issues are found; unpark by hand means clearing `ai-implement`/`ai:failed` or raising `MAX_ATTEMPTS` on both sides.
+
 ## Priority
 
 Issues are sorted by a five-rung ladder before applying caps:
@@ -185,10 +187,22 @@ The agent-workflow pipeline is the single source of truth for how a run ended.
 It classifies the failure (`scripts/classify-failure.sh`), decides whether to
 retry, counts attempts against its own cap (`check-attempt-cap.sh`) and labels
 the issue `parked` when the cap is reached. Bridge reads that verdict and only
-decides whether a re-dispatch or a person is needed; it keeps no counter of its
-own. (Until #367 this document described `failed:*` and `attempt:N` labels and a
-2-attempt budget of bridge's own. Nothing ever wrote those labels, and a second
-counter could only disagree with the pipeline's cap, so both are gone.)
+decides whether a re-dispatch or a person is needed; it owns no verdict and no
+budget of its own. (Until #367 this document described `failed:*` and `attempt:N`
+labels and a 2-attempt budget of bridge's own. Nothing ever wrote those labels,
+and a budget of bridge's own could only disagree with the pipeline's cap, so
+both are gone.)
+
+Since #400 bridge does count attempts — but as a **pre-flight mirror** of
+`check-attempt-cap.sh`, not as a second budget. It ports the cap's counting rule
+verbatim (see "Attempt cap" above) and uses it for one thing only: declining to
+spend a tick slot on a run the pipeline would park the same minute. It never
+labels, never parks, and never overrides the pipeline's verdict — parking stays
+the pipeline's job, and `parked` stays the label bridge reads (row 1) and never
+writes. The two counts cannot disagree about anything that matters, because the
+mirror decides only whether to dispatch, and the only direction it can be wrong
+in is undercounting (ADR-021's trust rule), which costs the wasted tick the cap
+was there to avoid.
 
 ### The run marker
 

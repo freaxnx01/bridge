@@ -4,14 +4,18 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
-	"strings"
 
 	"github.com/freaxnx01/bridge/internal/forge"
 )
 
-// runReportHeading opens every report check-attempt-cap.sh counts. A paused
-// run is headed "## ai-implement paused" and is excluded by construction.
-const runReportHeading = "## ai-implement run"
+// reportHeadingRE matches the heading that opens every report
+// check-attempt-cap.sh counts. It is anchored to the start of a *line*, not of
+// the body: a report that ever gains a preamble or a leading blank line must
+// still count, because a heading we fail to recognise silently reads as zero
+// attempts and the cap never fires. A quoted or indented heading does not match,
+// and a paused run is headed "## ai-implement paused", so neither inflates the
+// count.
+var reportHeadingRE = regexp.MustCompile(`(?m)^## ai-implement run`)
 
 // These mirror the cap's jq `capture` calls; like capture, the first match wins.
 var (
@@ -40,7 +44,7 @@ func IsNonStartReport(body string) bool {
 func AttemptCount(comments []forge.Comment) int {
 	n := 0
 	for _, c := range comments {
-		if c.Author != pipelineReportAuthor || !strings.HasPrefix(c.Body, runReportHeading) {
+		if c.Author != pipelineReportAuthor || !reportHeadingRE.MatchString(c.Body) {
 			continue
 		}
 		if !IsNonStartReport(c.Body) {
