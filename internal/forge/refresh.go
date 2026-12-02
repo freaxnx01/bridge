@@ -99,3 +99,25 @@ func (t *refreshTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	_ = resp.Body.Close()
 	return t.send(retry, next)
 }
+
+// WithTokenRefresh makes the client re-resolve its token on a 401 and retry
+// the call once (see refreshTransport). A nil refresher, or a client built
+// without a token, is left unchanged. Call it while constructing the client,
+// not concurrently with requests.
+func (c *GithubClient) WithTokenRefresh(refresh TokenRefresher) *GithubClient {
+	if refresh == nil || c.token == "" {
+		return c
+	}
+	c.http.Transport = newRefreshTransport(c.http.Transport, "Bearer", c.token, refresh)
+	return c
+}
+
+// WithTokenRefresh is the Forgejo counterpart of GithubClient.WithTokenRefresh;
+// Forgejo authenticates with the `token` scheme.
+func (c *ForgejoClient) WithTokenRefresh(refresh TokenRefresher) *ForgejoClient {
+	if refresh == nil || c.token == "" {
+		return c
+	}
+	c.http.Transport = newRefreshTransport(c.http.Transport, "token", c.token, refresh)
+	return c
+}
