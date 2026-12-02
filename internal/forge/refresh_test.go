@@ -237,3 +237,49 @@ func TestRefreshTransport_ConcurrentStaleRequestsRefreshOnce(t *testing.T) {
 		t.Fatalf("want one re-resolve for a burst of stale requests, got %d", got)
 	}
 }
+
+func TestGithubClient_WithTokenRefresh_HealsAfterRotation(t *testing.T) {
+	srv := newAuthServer(t, "Bearer", "new")
+	var calls int32
+	c := NewGithubClient("old", srv.URL).WithTokenRefresh(countingRefresher("new", true, &calls))
+
+	var out map[string]any
+	if err := c.get(context.Background(), "/anything", &out); err != nil {
+		t.Fatalf("get must succeed after the token is re-resolved: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("want one refresh, got %d", calls)
+	}
+	// A POST later goes out with the refreshed token straight away.
+	if err := c.post(context.Background(), "/anything", map[string]string{"a": "b"}, &out); err != nil {
+		t.Fatalf("post after refresh: %v", err)
+	}
+	if got := srv.seen(); len(got) != 3 || got[2] != "Bearer new" {
+		t.Fatalf("want old, new, new in order, got %v", got)
+	}
+}
+
+func TestForgejoClient_WithTokenRefresh_HealsAfterRotation(t *testing.T) {
+	srv := newAuthServer(t, "token", "new")
+	var calls int32
+	c := NewForgejoClient("old", srv.URL).WithTokenRefresh(countingRefresher("new", true, &calls))
+
+	var out map[string]any
+	if err := c.get(context.Background(), "/anything", &out); err != nil {
+		t.Fatalf("get must succeed after the token is re-resolved: %v", err)
+	}
+	if got := srv.seen(); len(got) != 2 || got[1] != "token new" {
+		t.Fatalf("want a retry with `token new`, got %v", got)
+	}
+}
+
+func TestWithTokenRefresh_NilRefresherOrEmptyTokenIsNoop(t *testing.T) {
+	g := NewGithubClient("tok", "http://x").WithTokenRefresh(nil)
+	if g.http.Transport != nil {
+		t.Fatal("nil refresher must leave the transport alone")
+	}
+	f := NewForgejoClient("", "http://x").WithTokenRefresh(func() (string, bool) { return "t", true })
+	if f.http.Transport != nil {
+		t.Fatal("an empty initial token must leave the transport alone")
+	}
+}
