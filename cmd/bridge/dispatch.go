@@ -353,6 +353,7 @@ func fetchRepoInputs(ctx context.Context) ([]dispatch.RepoInput, error) {
 			}
 			continue
 		}
+		fillCandidateComments(ctx, gh, &in)
 		out = append(out, in)
 	}
 	if len(out) == 0 && firstErr != nil {
@@ -365,6 +366,34 @@ func fetchRepoInputs(ctx context.Context) ([]dispatch.RepoInput, error) {
 		slog.Warn("dispatch: no GitHub client available — check GH_TOKEN/BRIDGE_GITHUB_API", "github_repos", githubRepos)
 	}
 	return out, nil
+}
+
+// commentReader is the forge surface the attempt cap reads a thread through.
+type commentReader interface {
+	GetIssue(ctx context.Context, owner, repo string, number int) (forge.Issue, []forge.Comment, error)
+}
+
+// fillCandidateComments reads the thread of every issue that would otherwise
+// dispatch, so Evaluate can count its prior pipeline attempts. Only eligible
+// issues cost a read. A failed read is recorded, never fatal to the repo.
+func fillCandidateComments(ctx context.Context, gh commentReader, in *dispatch.RepoInput) {
+	for _, c := range dispatch.CollectCandidates([]dispatch.RepoInput{*in}) {
+		n := c.Issue.Number
+		_, comments, err := gh.GetIssue(ctx, in.Owner, in.Name, n)
+		if err != nil {
+			slog.Warn("dispatch: cannot read issue comments — skipping it this tick",
+				"repo", in.Name, "issue", n, "error", err)
+			if in.CommentErrs == nil {
+				in.CommentErrs = map[int]string{}
+			}
+			in.CommentErrs[n] = err.Error()
+			continue
+		}
+		if in.Comments == nil {
+			in.Comments = map[int][]forge.Comment{}
+		}
+		in.Comments[n] = comments
+	}
 }
 
 // applyDecisions writes the one label the dispatcher owns, then persists the

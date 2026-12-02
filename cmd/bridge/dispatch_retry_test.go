@@ -440,6 +440,10 @@ func newRetryGithub(t *testing.T, f retryFixture) (*httptest.Server, *writeLog) 
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/comments"):
 			w.WriteHeader(http.StatusCreated)
 			w.Write([]byte(`{"id":2,"body":"x","created_at":"2026-11-10T12:00:00Z"}`))
+		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/issues/41":
+			w.Write([]byte(eligibleIssueJSON))
+		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/issues/41/comments":
+			w.Write([]byte(`[]`))
 		default:
 			t.Errorf("unexpected request: %s", call)
 		}

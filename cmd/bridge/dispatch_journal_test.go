@@ -310,6 +310,10 @@ func newJournalGithub(t *testing.T, labelStatus, commentStatus int) *httptest.Se
 		case r.Method == "POST" && r.URL.Path == "/repos/freaxnx01/bridge/issues/41/comments":
 			w.WriteHeader(commentStatus)
 			w.Write([]byte(`{"id":1,"body":"x","created_at":"2026-07-01T00:00:00Z"}`))
+		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/issues/41":
+			w.Write([]byte(`{"number":41,"title":"eligible issue","body":"b","labels":[{"name":"feat"}]}`))
+		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/issues/41/comments":
+			w.Write([]byte(`[]`))
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
