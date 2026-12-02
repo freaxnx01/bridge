@@ -217,3 +217,80 @@ func TestEvaluate_GateNoneInAScheduleGap_StillDecidesEveryCandidate(t *testing.T
 		}
 	}
 }
+
+func attemptReport(turns string) forge.Comment {
+	return forge.Comment{Author: "github-actions[bot]",
+		Body: "## ai-implement run\n\n**Turns:** " + turns + " · **Cost:** $1.20"}
+}
+
+func decisionFor(t *testing.T, tick Tick, number int) Decision {
+	t.Helper()
+	for _, d := range tick.Decisions {
+		if d.Candidate.Issue.Number == number {
+			return d
+		}
+	}
+	t.Fatalf("no decision for #%d in %+v", number, tick.Decisions)
+	return Decision{}
+}
+
+func TestEvaluate_FreshIssueAtAttemptCap_SkippedWithoutSpendingSlot(t *testing.T) {
+	repos := evalRepo()
+	repos[0].Comments = map[int][]forge.Comment{1: {attemptReport("30"), attemptReport("12")}}
+
+	tick := Evaluate(TickInput{Repos: repos, Config: nightOnlyConfig(), Now: tickAt(22, 0), Mode: GateNone})
+
+	if d := decisionFor(t, tick, 1); d.Dispatch || d.Reason != "attempt cap 2/2" {
+		t.Errorf("#1 = %+v, want skip with attempt cap 2/2", d)
+	}
+	// per_repo is 1: #2 dispatches only if the capped #1 took no slot.
+	if d := decisionFor(t, tick, 2); !d.Dispatch {
+		t.Errorf("#2 = %+v, want dispatch", d)
+	}
+}
+
+func TestEvaluate_FreshIssueBelowCap_Dispatches(t *testing.T) {
+	repos := evalRepo()
+	repos[0].Comments = map[int][]forge.Comment{1: {attemptReport("30")}}
+
+	tick := Evaluate(TickInput{Repos: repos, Config: nightOnlyConfig(), Now: tickAt(22, 0), Mode: GateNone})
+
+	if d := decisionFor(t, tick, 1); !d.Dispatch {
+		t.Errorf("#1 = %+v, want dispatch", d)
+	}
+}
+
+func TestEvaluate_FreshIssueCommentsUnreadable_Skipped(t *testing.T) {
+	repos := evalRepo()
+	repos[0].CommentErrs = map[int]string{1: "boom"}
+
+	tick := Evaluate(TickInput{Repos: repos, Config: nightOnlyConfig(), Now: tickAt(22, 0), Mode: GateNone})
+
+	if d := decisionFor(t, tick, 1); d.Dispatch || d.Reason != "comments unreadable" {
+		t.Errorf("#1 = %+v, want skip with comments unreadable", d)
+	}
+}
+
+func TestEvaluate_MaxAttemptsZero_IgnoresCap(t *testing.T) {
+	repos := evalRepo()
+	repos[0].Comments = map[int][]forge.Comment{1: {attemptReport("30"), attemptReport("12")}}
+	cfg := nightOnlyConfig()
+	cfg.Limits.MaxAttempts = 0
+
+	tick := Evaluate(TickInput{Repos: repos, Config: cfg, Now: tickAt(22, 0), Mode: GateNone})
+
+	if d := decisionFor(t, tick, 1); !d.Dispatch {
+		t.Errorf("#1 = %+v, want dispatch with the cap off", d)
+	}
+}
+
+func TestEvaluate_CappedSkip_HasLaneResolved(t *testing.T) {
+	repos := evalRepo()
+	repos[0].Comments = map[int][]forge.Comment{1: {attemptReport("30"), attemptReport("12")}}
+
+	tick := Evaluate(TickInput{Repos: repos, Config: nightOnlyConfig(), Now: tickAt(22, 0), Mode: GateNone})
+
+	if d := decisionFor(t, tick, 1); d.Candidate.Lane.Name != "default" {
+		t.Errorf("lane = %q, want default", d.Candidate.Lane.Name)
+	}
+}

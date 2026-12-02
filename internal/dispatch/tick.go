@@ -15,6 +15,11 @@ type RepoInput struct {
 	Issues     []forge.Issue
 	Milestones []forge.Milestone
 	PRs        []forge.PullRequest
+	// Comments are the threads of the repo's dispatch-eligible issues, keyed
+	// by issue number, and CommentErrs the reads that failed. The attempt cap
+	// counts from them; a missing entry counts as no prior attempt.
+	Comments    map[int][]forge.Comment
+	CommentErrs map[int]string
 }
 
 // CollectCandidates filters each repo's issues to the eligible ones.

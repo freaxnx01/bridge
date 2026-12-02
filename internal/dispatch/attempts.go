@@ -58,3 +58,33 @@ func AttemptCapReason(count, max int) (string, bool) {
 	}
 	return fmt.Sprintf("attempt cap %d/%d", count, max), true
 }
+
+// ApplyAttemptCap splits fresh candidates into those still dispatchable and
+// skip decisions for the ones whose prior attempts reached max. An unreadable
+// thread skips the issue for this tick rather than guessing it is under the cap.
+func ApplyAttemptCap(cs []Candidate, repos []RepoInput, max int) ([]Candidate, []Decision) {
+	if max <= 0 {
+		return cs, nil
+	}
+	byRepo := make(map[string]RepoInput, len(repos))
+	for _, r := range repos {
+		byRepo[r.Owner+"/"+r.Name] = r
+	}
+	var keep []Candidate
+	var skips []Decision
+	for _, c := range cs {
+		if reason, skip := attemptSkip(byRepo[c.Owner+"/"+c.Repo], c.Issue.Number, max); skip {
+			skips = append(skips, Decision{Candidate: c, Reason: reason})
+			continue
+		}
+		keep = append(keep, c)
+	}
+	return keep, skips
+}
+
+func attemptSkip(r RepoInput, number, max int) (string, bool) {
+	if _, failed := r.CommentErrs[number]; failed {
+		return "comments unreadable", true
+	}
+	return AttemptCapReason(AttemptCount(r.Comments[number]), max)
+}

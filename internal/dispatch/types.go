@@ -14,6 +14,10 @@ type Limits struct {
 	PerRepo               int            `json:"per_repo"`
 	MaxDispatchesPerNight int            `json:"max_dispatches_per_night"`
 	Overrides             map[string]int `json:"overrides,omitempty"`
+	// MaxAttempts mirrors agent-workflow's MAX_ATTEMPTS: an issue whose prior
+	// pipeline attempts reach it is skipped rather than dispatched into a
+	// certain park. Zero disables the check.
+	MaxAttempts int `json:"max_attempts"`
 }
 
 // Span is a range of the local day. From is inclusive, To exclusive; From > To
