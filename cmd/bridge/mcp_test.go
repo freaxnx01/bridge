@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -542,5 +544,98 @@ func TestBuildMCPHandler_StatelessStillRequiresBearer(t *testing.T) {
 		map[string]string{"Mcp-Session-Id": "never-issued"})
 	if status != http.StatusUnauthorized {
 		t.Fatalf("session id without bearer: status = %d, want 401 (body %q)", status, body)
+	}
+}
+
+// rotatingLookup returns "old" on its first call and "new" afterwards,
+// simulating a PAT rotation between the client's creation and a later call.
+func rotatingLookup(calls *int32) func() (string, bool) {
+	return func() (string, bool) {
+		if atomic.AddInt32(calls, 1) == 1 {
+			return "old", true
+		}
+		return "new", true
+	}
+}
+
+// headerRecorder answers 401 to every Authorization header except want and
+// records each header it sees.
+func headerRecorder(t *testing.T, want string) (*httptest.Server, func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got := r.Header.Get("Authorization")
+		mu.Lock()
+		seen = append(seen, got)
+		mu.Unlock()
+		if got != want {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	t.Cleanup(srv.Close)
+	return srv, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), seen...)
+	}
+}
+
+func TestClientForMCPWith_GitHubReResolvesTokenOn401(t *testing.T) {
+	var calls int32
+	lookup := rotatingLookup(&calls)
+	srv, seen := headerRecorder(t, "Bearer new")
+	t.Setenv("BRIDGE_GITHUB_API", srv.URL)
+	resolve := clientForMCPWith(nil, forgeTokenLookup{
+		github: func([]string, string) (string, bool) { return lookup() },
+	})
+
+	c := resolve("github", "acme")
+	if c == nil {
+		t.Fatal("want a client")
+	}
+	// The result of ListRepos is not what is under test; the headers the
+	// server observed are.
+	_, _ = c.ListRepos(context.Background(), "acme")
+
+	got := seen()
+	if len(got) < 2 || got[0] != "Bearer old" || got[1] != "Bearer new" {
+		t.Fatalf("want a first call with the old token and a retry with the re-resolved one, got %v", got)
+	}
+	if n := atomic.LoadInt32(&calls); n != 2 {
+		t.Fatalf("want the lookup called at creation and once on the 401, got %d", n)
+	}
+}
+
+func TestClientForMCPWith_ForgejoReResolvesTokenOn401(t *testing.T) {
+	var calls int32
+	lookup := rotatingLookup(&calls)
+	srv, seen := headerRecorder(t, "token new")
+	t.Setenv("BRIDGE_FORGEJO_API", srv.URL)
+	resolve := clientForMCPWith(nil, forgeTokenLookup{
+		forgejo: func([]string) (string, bool) { return lookup() },
+	})
+
+	c := resolve("forgejo", "freax")
+	if c == nil {
+		t.Fatal("want a client")
+	}
+	_, _ = c.ListRepos(context.Background(), "freax")
+
+	got := seen()
+	if len(got) < 2 || got[0] != "token old" || got[1] != "token new" {
+		t.Fatalf("want a retry with the re-resolved token, got %v", got)
+	}
+}
+
+func TestClientForMCPWith_UnconfiguredStaysNil(t *testing.T) {
+	resolve := clientForMCPWith(nil, forgeTokenLookup{
+		github:  func([]string, string) (string, bool) { return "", false },
+		forgejo: func([]string) (string, bool) { return "", false },
+	})
+	if resolve("github", "acme") != nil || resolve("forgejo", "freax") != nil {
+		t.Fatal("an unconfigured target must still resolve to nil")
 	}
 }

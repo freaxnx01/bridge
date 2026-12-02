@@ -64,7 +64,10 @@ func countingRefresher(tok string, ok bool, calls *int32) TokenRefresher {
 	}
 }
 
-func doGet(t *testing.T, rt http.RoundTripper, url string) *http.Response {
+// getStatus issues a GET through rt and returns the status code, closing the
+// body itself — the tests below assert on the status and on what the server
+// recorded, never on the body.
+func getStatus(t *testing.T, rt http.RoundTripper, url string) int {
 	t.Helper()
 	req, err := http.NewRequestWithContext(context.Background(), "GET", url, nil)
 	if err != nil {
@@ -74,8 +77,8 @@ func doGet(t *testing.T, rt http.RoundTripper, url string) *http.Response {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = resp.Body.Close() })
-	return resp
+	defer func() { _ = resp.Body.Close() }()
+	return resp.StatusCode
 }
 
 func TestRefreshTransport_RetriesOnceWithNewToken(t *testing.T) {
@@ -83,10 +86,10 @@ func TestRefreshTransport_RetriesOnceWithNewToken(t *testing.T) {
 	var calls int32
 	rt := newRefreshTransport(nil, "Bearer", "old", countingRefresher("new", true, &calls))
 
-	resp := doGet(t, rt, srv.URL)
+	status := getStatus(t, rt, srv.URL)
 
-	if resp.StatusCode != 200 {
-		t.Fatalf("want 200 after refresh, got %d", resp.StatusCode)
+	if status != 200 {
+		t.Fatalf("want 200 after refresh, got %d", status)
 	}
 	if calls != 1 {
 		t.Fatalf("want refresher called once, got %d", calls)
@@ -102,11 +105,11 @@ func TestRefreshTransport_LaterRequestsUseRefreshedToken(t *testing.T) {
 	var calls int32
 	rt := newRefreshTransport(nil, "Bearer", "old", countingRefresher("new", true, &calls))
 
-	doGet(t, rt, srv.URL)
-	resp := doGet(t, rt, srv.URL)
+	getStatus(t, rt, srv.URL)
+	status := getStatus(t, rt, srv.URL)
 
-	if resp.StatusCode != 200 {
-		t.Fatalf("want 200, got %d", resp.StatusCode)
+	if status != 200 {
+		t.Fatalf("want 200, got %d", status)
 	}
 	if calls != 1 {
 		t.Fatalf("want a single refresh across both requests, got %d", calls)
@@ -144,10 +147,10 @@ func TestRefreshTransport_RetriesAtMostOnce(t *testing.T) {
 	var calls int32
 	rt := newRefreshTransport(nil, "Bearer", "old", countingRefresher("new", true, &calls))
 
-	resp := doGet(t, rt, srv.URL)
+	status := getStatus(t, rt, srv.URL)
 
-	if resp.StatusCode != 401 {
-		t.Fatalf("want the second 401 returned, got %d", resp.StatusCode)
+	if status != 401 {
+		t.Fatalf("want the second 401 returned, got %d", status)
 	}
 	if got := len(srv.seen()); got != 2 {
 		t.Fatalf("want exactly 2 requests (original + one retry), got %d", got)
@@ -162,10 +165,10 @@ func TestRefreshTransport_SameTokenIsNotRetried(t *testing.T) {
 	var calls int32
 	rt := newRefreshTransport(nil, "Bearer", "old", countingRefresher("old", true, &calls))
 
-	resp := doGet(t, rt, srv.URL)
+	status := getStatus(t, rt, srv.URL)
 
-	if resp.StatusCode != 401 {
-		t.Fatalf("want original 401, got %d", resp.StatusCode)
+	if status != 401 {
+		t.Fatalf("want original 401, got %d", status)
 	}
 	if got := len(srv.seen()); got != 1 {
 		t.Fatalf("an unchanged token must not be retried, got %d requests", got)
@@ -177,10 +180,10 @@ func TestRefreshTransport_UnavailableRefresherReturnsOriginal401(t *testing.T) {
 	var calls int32
 	rt := newRefreshTransport(nil, "Bearer", "old", countingRefresher("", false, &calls))
 
-	resp := doGet(t, rt, srv.URL)
+	status := getStatus(t, rt, srv.URL)
 
-	if resp.StatusCode != 401 {
-		t.Fatalf("want original 401, got %d", resp.StatusCode)
+	if status != 401 {
+		t.Fatalf("want original 401, got %d", status)
 	}
 	if got := len(srv.seen()); got != 1 {
 		t.Fatalf("want 1 request, got %d", got)
@@ -195,10 +198,10 @@ func TestRefreshTransport_Non401IsNotRefreshed(t *testing.T) {
 	defer srv.Close()
 	rt := newRefreshTransport(nil, "Bearer", "old", countingRefresher("new", true, &calls))
 
-	resp := doGet(t, rt, srv.URL)
+	status := getStatus(t, rt, srv.URL)
 
-	if resp.StatusCode != 403 {
-		t.Fatalf("want 403 passed through, got %d", resp.StatusCode)
+	if status != 403 {
+		t.Fatalf("want 403 passed through, got %d", status)
 	}
 	if calls != 0 {
 		t.Fatalf("403 (rate limit / scope) must not trigger a refresh, got %d", calls)

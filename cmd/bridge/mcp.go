@@ -362,23 +362,50 @@ func runMCPServe(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
+// forgeTokenLookup is the seam for token resolution; production uses the
+// direnv-backed internal/remote functions, tests inject fakes.
+type forgeTokenLookup struct {
+	github  func(roots []string, owner string) (string, bool)
+	forgejo func(roots []string) (string, bool)
+}
+
 // clientForMCP builds the Deps.ClientFor resolver: per-owner GitHub tokens and
 // the single Forgejo token come from their direnv scopes via internal/remote.
 func clientForMCP(roots []string) func(forgeName, owner string) forge.Client {
+	return clientForMCPWith(roots, forgeTokenLookup{
+		github:  remote.GitHubToken,
+		forgejo: remote.ForgejoToken,
+	})
+}
+
+// clientForMCPWith is clientForMCP with injectable token lookups. Each client
+// is built with a refresher that re-runs the same lookup, so a PAT rotated
+// after the client was cached is picked up on the next 401 instead of after a
+// service restart (#350). The refreshers log forge and owner only, never a
+// token.
+func clientForMCPWith(roots []string, lookup forgeTokenLookup) func(forgeName, owner string) forge.Client {
 	return func(forgeName, owner string) forge.Client {
 		switch forgeName {
 		case "github":
-			tok, ok := remote.GitHubToken(roots, owner)
+			tok, ok := lookup.github(roots, owner)
 			if !ok {
 				return nil
 			}
-			return forge.NewGithubClient(tok, os.Getenv("BRIDGE_GITHUB_API"))
+			return forge.NewGithubClient(tok, os.Getenv("BRIDGE_GITHUB_API")).
+				WithTokenRefresh(func() (string, bool) {
+					slog.Info("forge returned 401; re-resolving token", "forge", "github", "owner", owner)
+					return lookup.github(roots, owner)
+				})
 		case "forgejo":
-			tok, ok := remote.ForgejoToken(roots)
+			tok, ok := lookup.forgejo(roots)
 			if !ok {
 				return nil
 			}
-			return forge.NewForgejoClient(tok, os.Getenv("BRIDGE_FORGEJO_API"))
+			return forge.NewForgejoClient(tok, os.Getenv("BRIDGE_FORGEJO_API")).
+				WithTokenRefresh(func() (string, bool) {
+					slog.Info("forge returned 401; re-resolving token", "forge", "forgejo", "owner", owner)
+					return lookup.forgejo(roots)
+				})
 		}
 		return nil
 	}
@@ -389,7 +416,9 @@ func clientForMCP(roots []string) func(forgeName, owner string) forge.Client {
 // to imcp.ForgeReader. Token resolution walks the filesystem and spawns a
 // direnv subprocess per call, so caching (including caching an unconfigured
 // target's nil result) avoids paying that cost on every tool invocation for
-// the life of the process.
+// the life of the process. The cached client heals a rotated token itself: its
+// transport re-resolves on a 401 (see forge.WithTokenRefresh), so the cache
+// needs no TTL or eviction.
 func newCachingClientResolver(resolve func(forgeName, owner string) forge.Client) func(forgeName, owner string) imcp.ForgeReader {
 	var (
 		mu    sync.Mutex
