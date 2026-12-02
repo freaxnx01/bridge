@@ -90,7 +90,7 @@ func TestCollectRetries_FailedRateLimitStop_Selected(t *testing.T) {
 	}}
 
 	cands, skips := collectRetries(context.Background(), gh,
-		[]dispatch.RepoInput{githubRepoInput(failedIssue(43))}, retryTickNow())
+		[]dispatch.RepoInput{githubRepoInput(failedIssue(43))}, retryTickNow(), 2)
 
 	if len(cands) != 1 {
 		t.Fatalf("want 1 retry candidate, got %d: %+v", len(cands), cands)
@@ -123,7 +123,7 @@ func TestCollectRetries_NoPredicateMatch_NoAPICalls(t *testing.T) {
 		{Forge: "forgejo", Owner: "f", Name: "notes", Issues: []forge.Issue{failedIssue(1)}},
 	}
 
-	cands, skips := collectRetries(context.Background(), gh, repos, retryTickNow())
+	cands, skips := collectRetries(context.Background(), gh, repos, retryTickNow(), 2)
 
 	if len(cands) != 0 || len(skips) != 0 {
 		t.Errorf("nothing to retry: cands=%+v skips=%+v", cands, skips)
@@ -138,7 +138,7 @@ func TestCollectRetries_ParkedFailed_SkippedWithoutFetch(t *testing.T) {
 
 	cands, skips := collectRetries(context.Background(), gh,
 		[]dispatch.RepoInput{githubRepoInput(failedIssue(43, "ai-implement", "ai:failed", "parked"))},
-		retryTickNow())
+		retryTickNow(), 2)
 
 	if len(cands) != 0 {
 		t.Errorf("a parked issue is never retried: %+v", cands)
@@ -161,7 +161,7 @@ func TestCollectRetries_RunsUnreadable_FailsClosed(t *testing.T) {
 	}
 
 	cands, skips := collectRetries(context.Background(), gh,
-		[]dispatch.RepoInput{githubRepoInput(failedIssue(43))}, retryTickNow())
+		[]dispatch.RepoInput{githubRepoInput(failedIssue(43))}, retryTickNow(), 2)
 
 	if len(cands) != 0 {
 		t.Errorf("not knowing whether a run is in flight must never read as 'not in flight': %+v", cands)
@@ -181,7 +181,7 @@ func TestCollectRetries_IssueUnreadable_OnlyThatOne(t *testing.T) {
 	}
 	repos := []dispatch.RepoInput{githubRepoInput(failedIssue(43), failedIssue(44))}
 
-	cands, skips := collectRetries(context.Background(), gh, repos, retryTickNow())
+	cands, skips := collectRetries(context.Background(), gh, repos, retryTickNow(), 2)
 
 	if len(cands) != 1 || cands[0].Issue.Number != 44 {
 		t.Fatalf("the readable candidate must survive: %+v", cands)
@@ -238,7 +238,7 @@ func TestCollectRetries_SkipReasons_Table(t *testing.T) {
 			in := githubRepoInput(tc.issue)
 			in.PRs = tc.prs
 			cands, skips := collectRetries(context.Background(), gh,
-				[]dispatch.RepoInput{in}, retryMarkerAt.Add(2*time.Hour))
+				[]dispatch.RepoInput{in}, retryMarkerAt.Add(2*time.Hour), 2)
 
 			if len(cands) != 0 {
 				t.Errorf("want no selection, got %+v", cands)
@@ -853,5 +853,28 @@ func TestDispatchSubcommands_RetryOnlyIsPersistent(t *testing.T) {
 
 	if err := rootCmd.Execute(); err != nil {
 		t.Fatalf("bridge dispatch now --retry-only --dry-run: %v", err)
+	}
+}
+
+func TestCollectRetries_AtAttemptCap_SkippedWithoutExtraCall(t *testing.T) {
+	report := func(turns string) forge.Comment {
+		return forge.Comment{Author: "github-actions[bot]", Created: retryMarkerAt.Add(-time.Hour),
+			Body: "## ai-implement run\n\n**Turns:** " + turns + " · **Cost:** $1.00"}
+	}
+	gh := &fakeRetryReader{issues: map[int][]forge.Comment{
+		43: {report("20"), report("25"), markerComment(rateLimitMarker, retryMarkerAt)},
+	}}
+
+	cands, skips := collectRetries(context.Background(), gh,
+		[]dispatch.RepoInput{githubRepoInput(failedIssue(43))}, retryTickNow(), 2)
+
+	if len(cands) != 0 {
+		t.Fatalf("cands = %+v, want none", cands)
+	}
+	if len(skips) != 1 || skips[0].Reason != "attempt cap 2/2" {
+		t.Errorf("skips = %+v, want one with attempt cap 2/2", skips)
+	}
+	if gh.issueCalls[43] != 1 {
+		t.Errorf("issue reads = %d, want 1", gh.issueCalls[43])
 	}
 }

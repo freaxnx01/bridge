@@ -266,7 +266,7 @@ func runTick(cmd *cobra.Command, rec *dispatch.JournalRecord) error {
 	rec.Repos = repoNames(repos)
 
 	gate := resolveGate(ctx, repos, cfg.Lanes, now)
-	retries, retrySkips := collectRetriesForTick(ctx, repos, now)
+	retries, retrySkips := collectRetriesForTick(ctx, repos, now, cfg.Limits.MaxAttempts)
 
 	// The rung is keyed on what it guards, not on --auto: a manual tick burns
 	// the same quota, and a pre-dawn tick burns the window the operator will
