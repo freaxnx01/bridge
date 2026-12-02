@@ -545,8 +545,8 @@ func TestCollector_CollectIssues_CommentsOnlyForWiredGithubCandidates(t *testing
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	want := map[string]int{"o/a#2": 1}
-	if len(w.detailCalls) != len(want) || w.detailCalls["o/a#2"] != 1 {
+	want := map[string]int{"o/a#1": 1, "o/a#2": 1}
+	if len(w.detailCalls) != len(want) || w.detailCalls["o/a#1"] != 1 || w.detailCalls["o/a#2"] != 1 {
 		t.Errorf("detailCalls = %v, want %v", w.detailCalls, want)
 	}
 }
@@ -769,10 +769,14 @@ func TestCollector_IssueDetail_Table(t *testing.T) {
 	})
 	t.Run("issue that is not an inbox candidate", func(t *testing.T) {
 		c, w, _ := newCollector(t)
+		// Measured as a delta: #3 is dispatch-eligible, so the collection pass
+		// already read its thread for the attempt cap. What must stay zero is
+		// what IssueDetail itself reads.
+		before := w.calls(w.detailCalls, "o/a#3")
 		if _, err := c.IssueDetail(context.Background(), "o", "a", 3); !errors.Is(err, ErrNotCandidate) {
 			t.Errorf("err = %v, want ErrNotCandidate", err)
 		}
-		if got := w.calls(w.detailCalls, "o/a#3"); got != 0 {
+		if got := w.calls(w.detailCalls, "o/a#3") - before; got != 0 {
 			t.Errorf("detail calls for a non-candidate = %d, want 0 (no forge read)", got)
 		}
 	})
@@ -1163,5 +1167,30 @@ func TestCollector_MergeCard_UnknownIssue_False(t *testing.T) {
 	}
 	if _, ok := c.MergeCard("o", "other", 5); ok {
 		t.Error("MergeCard found an issue in an unknown repo")
+	}
+}
+
+func TestDispatchInputs_CarriesCommentsAndErrors(t *testing.T) {
+	rd := RepoData{Forge: "github", Owner: "o", Name: "a",
+		Comments:    map[int][]forge.Comment{1: {{Body: "x"}}},
+		CommentErrs: map[int]string{2: "boom"}}
+
+	in := dispatchInputs([]RepoData{rd})
+
+	if len(in) != 1 || len(in[0].Comments[1]) != 1 || in[0].CommentErrs[2] != "boom" {
+		t.Errorf("dispatchInputs = %+v", in)
+	}
+}
+
+func TestCollector_CollectIssues_ReadyIssueNotReady_NoCommentFetch(t *testing.T) {
+	w := newWorld(ghRepo("a"))
+	w.wired["o/a"] = true
+	w.issues["o/a"] = []forge.Issue{gh(1, dispatch.LabelNeedsEnrichment)}
+	c := NewCollector(w.sources(), DefaultIntervals(), fixedNow, nil)
+
+	c.CollectIssues(context.Background())
+
+	if got := w.calls(w.detailCalls, "o/a#1"); got != 0 {
+		t.Errorf("detail calls for a needs-enrichment issue = %d, want 0", got)
 	}
 }

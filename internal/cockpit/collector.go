@@ -394,6 +394,7 @@ func dispatchInputs(repos []RepoData) []dispatch.RepoInput {
 		out = append(out, dispatch.RepoInput{
 			Forge: rd.Forge, Owner: rd.Owner, Name: rd.Name,
 			Issues: rd.Issues, Milestones: rd.Milestones, PRs: rd.PRs,
+			Comments: rd.Comments, CommentErrs: rd.CommentErrs,
 		})
 	}
 	return out
@@ -638,7 +639,7 @@ func (c *Collector) fetchIssues(ctx context.Context, r core.Repo) repoResult {
 			return repoResult{err: fmt.Errorf("milestones: %w", err)}
 		}
 	}
-	rd.Comments, rd.CommentErrs = c.fetchComments(ctx, r, issues)
+	rd.Comments, rd.CommentErrs = c.fetchComments(ctx, r, issues, commentTargets(rd))
 	rd.Merge, rd.MergeErrs = c.fetchMergeEvidence(ctx, r, issues, rd.PRs)
 	return repoResult{data: rd}
 }
@@ -773,15 +774,32 @@ func (c *Collector) MergeCard(owner, name string, number int) (InboxCard, bool) 
 	return InboxCard{}, false
 }
 
-// fetchComments reads the comment thread of every inbox candidate, skipping an
-// issue whose Updated has not moved since the cached read. A failure is per
-// issue and never fails the repo: the stale thread stays and the error shows on
-// the card, so a card cannot silently disappear.
-func (c *Collector) fetchComments(ctx context.Context, r core.Repo, issues []forge.Issue) (map[int][]forge.Comment, map[int]string) {
+// commentTargets is every issue whose thread the collector reads: the inbox
+// candidates, and the issues the dispatcher would consider, whose prior
+// pipeline attempts the preview must count exactly as the CLI tick does.
+func commentTargets(rd RepoData) map[int]bool {
+	want := map[int]bool{}
+	for _, i := range rd.Issues {
+		if isInboxCandidate(i.Labels) {
+			want[i.Number] = true
+		}
+	}
+	for _, c := range dispatch.CollectCandidates(dispatchInputs([]RepoData{rd})) {
+		want[c.Issue.Number] = true
+	}
+	return want
+}
+
+// fetchComments reads the comment thread of every inbox candidate and
+// dispatch-eligible issue, skipping an issue whose Updated has not moved since
+// the cached read. A failure is per issue and never fails the repo: the stale
+// thread stays and the error shows on the card, so a card cannot silently
+// disappear.
+func (c *Collector) fetchComments(ctx context.Context, r core.Repo, issues []forge.Issue, want map[int]bool) (map[int][]forge.Comment, map[int]string) {
 	out := map[int][]forge.Comment{}
 	var errs map[int]string
 	for _, i := range issues {
-		if !isInboxCandidate(i.Labels) {
+		if !want[i.Number] {
 			continue
 		}
 		k := issueKey{repoKey(r), i.Number}
