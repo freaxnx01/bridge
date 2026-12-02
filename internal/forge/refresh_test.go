@@ -286,3 +286,34 @@ func TestWithTokenRefresh_NilRefresherOrEmptyTokenIsNoop(t *testing.T) {
 		t.Fatal("an empty initial token must leave the transport alone")
 	}
 }
+
+// A redirect to another host (a release asset on a blob host, say) must not
+// receive the token: net/http strips Authorization on a cross-host redirect,
+// and the transport must not put it back.
+func TestGithubClient_WithTokenRefresh_KeepsTokenOffCrossHostRedirect(t *testing.T) {
+	var mu sync.Mutex
+	leaked := "unset"
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		leaked = r.Header.Get("Authorization")
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(other.Close)
+	target := strings.Replace(other.URL, "127.0.0.1", "localhost", 1) + "/asset"
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target, http.StatusFound)
+	}))
+	t.Cleanup(api.Close)
+	c := NewGithubClient("tok", api.URL).WithTokenRefresh(func() (string, bool) { return "new", true })
+
+	if status := getStatus(t, c.http.Transport, api.URL+"/download"); status != http.StatusOK {
+		t.Fatalf("want the redirect followed to 200, got %d", status)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if leaked != "" {
+		t.Fatalf("redirect target received Authorization %q, want none", leaked)
+	}
+}

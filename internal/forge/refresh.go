@@ -3,6 +3,7 @@ package forge
 import (
 	"io"
 	"net/http"
+	"net/url"
 	"sync"
 )
 
@@ -22,6 +23,11 @@ type refreshTransport struct {
 	base    http.RoundTripper
 	scheme  string
 	refresh TokenRefresher
+	// host is the API host the token belongs to. A request to any other host
+	// (a redirect to a blob host, say) passes through untouched, so the token
+	// never leaves its host. Empty means every host, for a transport built
+	// without a client.
+	host string
 
 	renewMu sync.Mutex // serialises refresh calls (each may spawn direnv)
 	mu      sync.RWMutex
@@ -71,8 +77,16 @@ func (t *refreshTransport) renew(stale string) (string, bool) {
 	return tok, true
 }
 
+// owns reports whether req goes to the host the token belongs to.
+func (t *refreshTransport) owns(req *http.Request) bool {
+	return t.host == "" || req.URL.Host == t.host
+}
+
 // RoundTrip implements http.RoundTripper.
 func (t *refreshTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if !t.owns(req) {
+		return t.base.RoundTrip(req)
+	}
 	used := t.current()
 	resp, err := t.send(req, used)
 	if err != nil || resp.StatusCode != http.StatusUnauthorized || used == "" {
@@ -101,23 +115,36 @@ func (t *refreshTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 }
 
 // WithTokenRefresh makes the client re-resolve its token on a 401 and retry
-// the call once (see refreshTransport). A nil refresher, or a client built
-// without a token, is left unchanged. Call it while constructing the client,
-// not concurrently with requests.
+// the call once (see refreshTransport). A nil refresher, a client built
+// without a token, or a base URL with no host leaves the client unchanged.
+// Call it while constructing the client, not concurrently with requests.
 func (c *GithubClient) WithTokenRefresh(refresh TokenRefresher) *GithubClient {
-	if refresh == nil || c.token == "" {
-		return c
+	if t := boundRefreshTransport(c.http.Transport, "Bearer", c.token, c.baseURL, refresh); t != nil {
+		c.http.Transport = t
 	}
-	c.http.Transport = newRefreshTransport(c.http.Transport, "Bearer", c.token, refresh)
 	return c
 }
 
 // WithTokenRefresh is the Forgejo counterpart of GithubClient.WithTokenRefresh;
 // Forgejo authenticates with the `token` scheme.
 func (c *ForgejoClient) WithTokenRefresh(refresh TokenRefresher) *ForgejoClient {
-	if refresh == nil || c.token == "" {
-		return c
+	if t := boundRefreshTransport(c.http.Transport, "token", c.token, c.baseURL, refresh); t != nil {
+		c.http.Transport = t
 	}
-	c.http.Transport = newRefreshTransport(c.http.Transport, "token", c.token, refresh)
 	return c
+}
+
+// boundRefreshTransport is newRefreshTransport bound to baseURL's host, or nil
+// when there is nothing to refresh or no host to bind the token to.
+func boundRefreshTransport(base http.RoundTripper, scheme, token, baseURL string, refresh TokenRefresher) *refreshTransport {
+	if refresh == nil || token == "" {
+		return nil
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Host == "" {
+		return nil
+	}
+	t := newRefreshTransport(base, scheme, token, refresh)
+	t.host = u.Host
+	return t
 }
