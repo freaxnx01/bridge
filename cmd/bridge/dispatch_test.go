@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -229,6 +230,10 @@ func TestRunDispatch_FullPipeline_AppliesOnlyEligibleLabel(t *testing.T) {
 			w.Write([]byte(`{"id":1,"body":"x","created_at":"2026-07-01T00:00:00Z"}`))
 		case r.URL.Path == "/repos/freaxnx01/bridge/issues/42/labels" || r.URL.Path == "/repos/freaxnx01/bridge/issues/42/comments":
 			t.Errorf("issue #42 already carries ai-implement — must not be re-dispatched, got %s %s", r.Method, r.URL.Path)
+		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/issues/41":
+			w.Write([]byte(`{"number":41,"title":"eligible issue","body":"b","labels":[{"name":"feat"}]}`))
+		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/issues/41/comments":
+			w.Write([]byte(`[]`))
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
@@ -532,6 +537,10 @@ func TestRunDispatchBooksTheRunWhenTheCommentFails(t *testing.T) {
 			commentCalls++
 			w.WriteHeader(http.StatusInternalServerError)
 			w.Write([]byte(`{"message":"boom"}`))
+		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/issues/41":
+			w.Write([]byte(`{"number":41,"title":"eligible issue","body":"b","labels":[{"name":"feat"}]}`))
+		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/issues/41/comments":
+			w.Write([]byte(`[]`))
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
@@ -676,6 +685,10 @@ func TestRunDispatchPersistsStateWhenTheLedgerWriteFails(t *testing.T) {
 		case r.Method == "POST" && r.URL.Path == "/repos/freaxnx01/bridge/issues/41/comments":
 			w.WriteHeader(http.StatusCreated)
 			w.Write([]byte(`{"id":1,"body":"x","created_at":"2026-07-01T00:00:00Z"}`))
+		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/issues/41":
+			w.Write([]byte(`{"number":41,"title":"eligible issue","body":"b","labels":[{"name":"feat"}]}`))
+		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/issues/41/comments":
+			w.Write([]byte(`[]`))
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
@@ -777,5 +790,107 @@ func TestDecisionsJSON_CarriesRankAndLadder(t *testing.T) {
 	}
 	if js[0].Ladder.Type != "bug" || js[0].Ladder.Size != "s" {
 		t.Errorf("ladder = %+v", js[0].Ladder)
+	}
+}
+
+type fakeCommentReader struct {
+	comments map[int][]forge.Comment
+	errs     map[int]error
+	calls    map[int]int
+}
+
+func (f *fakeCommentReader) GetIssue(_ context.Context, _, _ string, number int) (forge.Issue, []forge.Comment, error) {
+	if f.calls == nil {
+		f.calls = map[int]int{}
+	}
+	f.calls[number]++
+	if err := f.errs[number]; err != nil {
+		return forge.Issue{}, nil, err
+	}
+	return forge.Issue{Number: number}, f.comments[number], nil
+}
+
+func TestFillCandidateComments_ReadsOnlyEligibleIssues(t *testing.T) {
+	body := "desc\n## Implementation Plan\n- step"
+	in := dispatch.RepoInput{Forge: "github", Owner: "o", Name: "r", Issues: []forge.Issue{
+		{Number: 1, Body: body},
+		{Number: 2, Body: body, Labels: []string{"needs-enrichment"}},
+		{Number: 3, Body: body, Labels: []string{"ai-implement"}},
+	}}
+	gh := &fakeCommentReader{comments: map[int][]forge.Comment{1: {{Body: "x"}}}}
+
+	fillCandidateComments(context.Background(), gh, &in)
+
+	if len(gh.calls) != 1 || gh.calls[1] != 1 {
+		t.Errorf("calls = %v, want only #1", gh.calls)
+	}
+	if len(in.Comments[1]) != 1 {
+		t.Errorf("Comments = %v", in.Comments)
+	}
+}
+
+func TestFillCandidateComments_ReadError_Recorded(t *testing.T) {
+	in := dispatch.RepoInput{Forge: "github", Owner: "o", Name: "r", Issues: []forge.Issue{
+		{Number: 1, Body: "desc\n## Implementation Plan\n- step"},
+	}}
+	gh := &fakeCommentReader{errs: map[int]error{1: errors.New("boom")}}
+
+	fillCandidateComments(context.Background(), gh, &in)
+
+	if in.CommentErrs[1] == "" {
+		t.Errorf("CommentErrs = %v, want an entry for #1", in.CommentErrs)
+	}
+}
+
+// TestRunDispatch_FullPipeline_SkipsIssueAtAttemptCap is the end-to-end mirror
+// of the agent-workflow#366 incident: an issue whose thread already carries two
+// pipeline run reports must never be labelled.
+func TestRunDispatch_FullPipeline_SkipsIssueAtAttemptCap(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/issues":
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`[
+				{"number":41,"title":"eligible issue","body":"a real description\n## Implementation Plan\n- step","html_url":"u41","labels":[{"name":"feat"}],"updated_at":"2026-07-01T00:00:00Z","created_at":"2026-06-01T00:00:00Z"}
+			]`))
+		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/milestones":
+			w.Write([]byte(`[]`))
+		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/pulls":
+			w.Write([]byte(`[]`))
+		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/issues/41":
+			w.Write([]byte(`{"number":41,"title":"eligible issue","body":"b","labels":[]}`))
+		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/issues/41/comments":
+			w.Write([]byte(`[
+				{"id":1,"user":{"login":"github-actions[bot]"},"body":"## ai-implement run\n\n**Turns:** 30 · **Cost:** $2.00","created_at":"2026-06-02T00:00:00Z"},
+				{"id":2,"user":{"login":"github-actions[bot]"},"body":"## ai-implement run\n\n**Turns:** 30 · **Cost:** $2.00","created_at":"2026-06-03T00:00:00Z"}
+			]`))
+		default:
+			if r.Method == "POST" {
+				t.Errorf("issue #41 is at the attempt cap — must not be written to, got %s %s", r.Method, r.URL.Path)
+				return
+			}
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	root := writeFakeGithubRepo(t, "freaxnx01", "bridge")
+	t.Setenv("BRIDGE_REPOS_ROOT", root)
+	t.Setenv("BRIDGE_GITHUB_API", srv.URL)
+	t.Setenv("GH_TOKEN", "tok")
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("BRIDGE_CLAUDE_PROJECTS", filepath.Join(t.TempDir(), "absent"))
+	setDispatchFlags(t, false, false)
+
+	cmd := &cobra.Command{}
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+
+	if err := runDispatch(cmd, nil); err != nil {
+		t.Fatalf("runDispatch: %v", err)
+	}
+	if !strings.Contains(out.String(), "SKIP (attempt cap 2/2)") {
+		t.Errorf("output = %q, want a SKIP (attempt cap 2/2) row", out.String())
 	}
 }
