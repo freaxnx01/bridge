@@ -177,7 +177,7 @@ func cockpitSources(resolve clientResolver, bots []string) cockpit.Sources {
 // a 10-minute timer. Retries lead the real tick's order, so the preview is the
 // dispatch pass alone.
 func previewTick(ctx context.Context, repos []dispatch.RepoInput) (dispatch.Tick, error) {
-	cfg, err := dispatch.LoadConfig(dispatchConfigPath())
+	cfg, err := loadDispatchConfig()
 	if err != nil {
 		return dispatch.Tick{}, fmt.Errorf("dispatch config: %w", err)
 	}

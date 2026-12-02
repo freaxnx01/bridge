@@ -226,7 +226,7 @@ func runDispatch(cmd *cobra.Command, _ []string) error {
 // runTick is the tick itself. It fills rec as it goes: the outcome at each
 // early exit, and the tick's inputs and decisions once they are known.
 func runTick(cmd *cobra.Command, rec *dispatch.JournalRecord) error {
-	cfg, err := dispatch.LoadConfig(dispatchConfigPath())
+	cfg, err := loadDispatchConfig()
 	if err != nil {
 		return err
 	}
@@ -518,7 +518,7 @@ func setPaused(cmd *cobra.Command, paused bool) error {
 // reports comes from local sources only (transcripts + the run ledger), which
 // keeps that property intact.
 func runDispatchStatus(cmd *cobra.Command, _ []string) error {
-	cfg, err := dispatch.LoadConfig(dispatchConfigPath())
+	cfg, err := loadDispatchConfig()
 	if err != nil {
 		return err
 	}
