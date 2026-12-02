@@ -4,18 +4,17 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/freaxnx01/bridge/internal/forge"
 )
 
-// reportHeadingRE matches the heading that opens every report
-// check-attempt-cap.sh counts. It is anchored to the start of a *line*, not of
-// the body: a report that ever gains a preamble or a leading blank line must
-// still count, because a heading we fail to recognise silently reads as zero
-// attempts and the cap never fires. A quoted or indented heading does not match,
-// and a paused run is headed "## ai-implement paused", so neither inflates the
-// count.
-var reportHeadingRE = regexp.MustCompile(`(?m)^## ai-implement run`)
+// runReportHeading opens every report check-attempt-cap.sh counts. It is
+// matched as the body's prefix, exactly like the script's
+// `startswith("## ai-implement run")`: matching it on any line would count
+// attempts the pipeline does not. A paused run is headed "## ai-implement
+// paused" and is excluded by construction.
+const runReportHeading = "## ai-implement run"
 
 // These mirror the cap's jq `capture` calls; like capture, the first match wins.
 var (
@@ -44,7 +43,7 @@ func IsNonStartReport(body string) bool {
 func AttemptCount(comments []forge.Comment) int {
 	n := 0
 	for _, c := range comments {
-		if c.Author != pipelineReportAuthor || !reportHeadingRE.MatchString(c.Body) {
+		if c.Author != pipelineReportAuthor || !strings.HasPrefix(c.Body, runReportHeading) {
 			continue
 		}
 		if !IsNonStartReport(c.Body) {
@@ -55,7 +54,9 @@ func AttemptCount(comments []forge.Comment) int {
 }
 
 // AttemptCapReason returns the skip reason when count has reached max. A max
-// of zero or less disables the cap, like the pipeline's max-attempts: 0.
+// of zero or less disables bridge's check. This is bridge's own convention: the
+// pipeline's check-attempt-cap.sh compares prior_attempts >= MAX_ATTEMPTS, so
+// MAX_ATTEMPTS=0 there parks every issue on its first dispatch.
 func AttemptCapReason(count, max int) (string, bool) {
 	if max <= 0 || count < max {
 		return "", false
