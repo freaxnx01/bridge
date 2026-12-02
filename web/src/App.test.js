@@ -173,32 +173,40 @@ describe('App', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('pops the pushed entry when a detail opened from a card is closed', async () => {
+  it('returns to #inbox when a detail opened from a card is closed', async () => {
     inbox.set({ cards: [card(1)], waiting: [], parked: [] })
-    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
     const { default: App } = await import('./App.svelte')
     render(App)
     await fireEvent.click(screen.getByRole('button', { name: /r#1/ }))
-    window.dispatchEvent(new HashChangeEvent('hashchange'))
-    await tick()
+    await go(window.location.hash)
     await screen.findByRole('dialog', { name: 'r#1' })
 
     await fireEvent.keyDown(window, { key: 'Escape' })
-    expect(back).toHaveBeenCalledTimes(1)
-    back.mockRestore()
+    expect(window.location.hash).toBe('#inbox')
   })
 
-  it('sets the hash when a detail reached by deep link is closed, with no entry of ours to pop', async () => {
-    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
+  it('returns to #inbox, not the previous detail, after switching cards', async () => {
+    inbox.set({ cards: [card(1), card(2)], waiting: [], parked: [] })
+    const { default: App } = await import('./App.svelte')
+    render(App)
+    await fireEvent.click(screen.getByRole('button', { name: /r#1/ }))
+    await go(window.location.hash)
+    await fireEvent.click(screen.getByRole('button', { name: /r#2/ }))
+    await go(window.location.hash)
+    await screen.findByRole('dialog', { name: 'r#2' })
+
+    await fireEvent.keyDown(window, { key: 'Escape' })
+    expect(window.location.hash).toBe('#inbox')
+  })
+
+  it('returns to #inbox when a detail reached by deep link is closed', async () => {
     window.location.hash = '#inbox/o/r/1'
     const { default: App } = await import('./App.svelte')
     render(App)
     await screen.findByRole('dialog')
 
     await fireEvent.keyDown(window, { key: 'Escape' })
-    expect(back).not.toHaveBeenCalled()
     expect(window.location.hash).toBe('#inbox')
-    back.mockRestore()
   })
 
   it('makes no detail request for a malformed detail hash', async () => {
