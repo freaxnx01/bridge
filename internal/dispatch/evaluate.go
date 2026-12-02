@@ -85,7 +85,7 @@ func Evaluate(in TickInput) Tick {
 	}
 	timing := ResolveTiming(in.Config, at)
 
-	ordered := orderedCandidates(in)
+	ordered, capped := orderedCandidates(in)
 	acting, outOfWindow := partitionFor(in.Mode, ordered, in.Config, at)
 
 	budget := NewBudgetState(in.Config.Budget, timing.RungOn, in.UsedUSD, in.UsedKnown)
@@ -103,9 +103,10 @@ func Evaluate(in TickInput) Tick {
 		DispatchedByLane:  LaneCounts(in.State, in.Config, at),
 	}, budget)
 	decisions = MergeInOrder(ordered, decisions, outOfWindow)
-	// The retry pass's own skips never reached ApplyCaps, so they are not in
-	// `ordered` either. They are reported in every mode and applied in none.
-	decisions = append(decisions, lanedSkips(in)...)
+	// The retry pass's own skips and the attempt-cap skips never reached
+	// ApplyCaps, so they are not in `ordered` either. They are reported in
+	// every mode and applied in none.
+	decisions = append(decisions, lanedSkips(in, capped)...)
 	attachRanks(decisions, ordered, in.Config.RepoPriority)
 
 	return Tick{
@@ -134,22 +135,22 @@ func Evaluate(in TickInput) Tick {
 // then the new dispatches, each ordered on its own. Retries lead because a
 // failed issue already carries a run's worth of sunk cost, so finishing it
 // beats starting something new under the same caps.
-func orderedCandidates(in TickInput) []Candidate {
+func orderedCandidates(in TickInput) ([]Candidate, []Decision) {
 	retries := slices.Clone(in.Retries)
 	AssignLanes(retries, in.Config.Lanes, in.Gate)
 	ordered := Order(retries, in.Config.RepoPriority)
 	if in.RetryOnly {
-		return ordered
+		return ordered, nil
 	}
-	fresh := CollectCandidates(in.Repos)
+	fresh, capped := ApplyAttemptCap(CollectCandidates(in.Repos), in.Repos, in.Config.Limits.MaxAttempts)
 	AssignLanes(fresh, in.Config.Lanes, in.Gate)
-	return append(ordered, Order(fresh, in.Config.RepoPriority)...)
+	return append(ordered, Order(fresh, in.Config.RepoPriority)...), capped
 }
 
-// lanedSkips resolves the retry skips' lanes on a copy, so a caller's slice is
-// never written through.
-func lanedSkips(in TickInput) []Decision {
-	out := slices.Clone(in.RetrySkips)
+// lanedSkips resolves the lanes of the retry skips followed by the attempt-cap
+// skips, on a copy, so a caller's slice is never written through.
+func lanedSkips(in TickInput, capped []Decision) []Decision {
+	out := append(slices.Clone(in.RetrySkips), capped...)
 	for i := range out {
 		out[i].Candidate.Lane, out[i].Candidate.LaneReason =
 			ResolveLane(in.Config.Lanes, out[i].Candidate.Repo, in.Gate)

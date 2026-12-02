@@ -138,3 +138,37 @@ func TestEffectiveLabels(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadConfig_MaxAttempts_DefaultsToTwo(t *testing.T) {
+	c, err := LoadConfig(filepath.Join(t.TempDir(), "nope.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Limits.MaxAttempts != 2 {
+		t.Errorf("MaxAttempts = %d, want 2", c.Limits.MaxAttempts)
+	}
+}
+
+func TestLoadConfig_MaxAttemptsAbsentKey_KeepsDefault(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dispatch.json")
+	os.WriteFile(path, []byte(`{"limits":{"per_repo":2}}`), 0o600)
+	c, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Limits.MaxAttempts != 2 {
+		t.Errorf("MaxAttempts = %d, want 2", c.Limits.MaxAttempts)
+	}
+}
+
+func TestLoadConfig_MaxAttemptsZero_Disables(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dispatch.json")
+	os.WriteFile(path, []byte(`{"limits":{"max_attempts":0}}`), 0o600)
+	c, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Limits.MaxAttempts != 0 {
+		t.Errorf("MaxAttempts = %d, want 0", c.Limits.MaxAttempts)
+	}
+}

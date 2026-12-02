@@ -13,6 +13,7 @@ func DefaultConfig() Config {
 			GlobalOpenPRs:         3,
 			PerRepo:               1,
 			MaxDispatchesPerNight: 5,
+			MaxAttempts:           2,
 		},
 		Schedule: Schedule{Windows: []Window{
 			{Span: Span{From: "18:00", To: "07:00"}, BudgetRung: false},
