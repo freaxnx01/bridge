@@ -75,6 +75,16 @@ An issue is eligible for dispatch if it passes these checks in order (this is th
 
 The first failure reason is returned; dry-run uses this to explain every skip.
 
+### Attempt cap
+
+An issue that passes every eligibility check can still be certain to be parked: the pipeline's own `check-attempt-cap.sh` parks an issue once its prior attempts reach `MAX_ATTEMPTS`. Dispatching it spends a tick slot and a label/comment round trip on a run that stops the same minute, so bridge counts the attempts itself and skips first.
+
+Bridge counts them exactly as the pipeline does: comments headed `## ai-implement run`, minus non-starts (a report stating **both** 0 turns and $0.00 — the run never reached the agent). A `## ai-implement paused` report never counts, and a report missing either field counts as an attempt, so the cap fails closed the same way the pipeline's does. Only comments authored by `github-actions[bot]` count: a forged report can make bridge undercount, costing one wasted tick, but never overcount, which would silently stall an issue (ADR-021's trust rule).
+
+A candidate at the cap — fresh or from the retry pass — is skipped with reason `attempt cap N/M` (e.g. `attempt cap 2/2`) and consumes no `per_repo`, night or lane slot. If a fresh candidate's thread cannot be read, it is skipped for that tick with reason `comments unreadable`, rather than guessed to be under the cap. The cockpit's preview reads the same threads, so its Ready column cannot show "dispatch" for an issue the tick skips.
+
+The cap value is `limits.max_attempts` (default `2`, matching agent-workflow's default), overridden by the `BRIDGE_DISPATCH_MAX_ATTEMPTS` environment variable — set that to the pipeline's `MAX_ATTEMPTS` when a repo raises it. `0` disables the check entirely; a value that is set but not a non-negative integer is a config load error naming the variable.
+
 ## Priority
 
 Issues are sorted by a five-rung ladder before applying caps:
@@ -397,6 +407,7 @@ Rates in `budget.pricing` are USD per million tokens; `pricing` overrides the bu
 | `limits.global_open_prs` | int | 3 | Max open agent PRs across all repos before dispatch is blocked |
 | `limits.per_repo` | int | 1 | Default max open agent PRs per repo (applies to all repos unless overridden) |
 | `limits.max_dispatches_per_night` | int | 5 | Max dispatches per night window to bound unattended spend |
+| `limits.max_attempts` | int | 2 | Skip an issue whose prior pipeline attempts reached this many (`attempt cap N/M`), counted as agent-workflow's `check-attempt-cap.sh` counts them. `0` disables. Overridden by `BRIDGE_DISPATCH_MAX_ATTEMPTS` |
 | `limits.overrides` | object | {} | Per-repo overrides (key = bare repo name, value = per-repo WIP cap) |
 | `repo_priority` | array of strings | [] (rung skipped) | Ordered list of repo-name patterns (`path.Match` glob syntax); a repo's dispatch priority is the index of the first pattern it matches, scanned in order. Unmatched repos rank after every entry. Empty/absent disables this rung entirely |
 | `lanes` | array of objects | [] (implicit default lane) | Per-repo autonomy lanes — see "Autonomy lanes" above for the full field table |
