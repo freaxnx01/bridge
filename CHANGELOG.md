@@ -107,6 +107,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `bridge nav`: a footer status notice now clears on the next keypress and gives the
+  key hints back, on the picker, dashboard, overview and agents screens — `esc` and
+  selection moves included, and the key still performs its normal action. Previously
+  the first error displaced the hints until the next launch or a forward screen
+  change. A notice the keypress itself produces (overview `⏎`, "cloning …", a launch
+  error) is shown until the next key; async results and resizes do not clear. (#288)
 - Cockpit repo filter: loading and load errors stay visible under an active filter, owner-only filter links work, comment-read warnings are no longer hidden, the repo list no longer rescans the disk on every board update, and the bar is gone from the Architecture tab (#394 review). (#395)
 - `bridge dispatch`: a re-dispatch with no run report for 3 h now goes to a person (`re-dispatch never reported`) instead of being skipped as `retry pending` forever, and a failed issue with an open PR closing it is no longer retried (`open PR`). The cockpit inbox shows both the same way, because the dispatcher and the inbox now build their state through one `dispatch.StateFor`. (#390)
 - Cockpit: Azure DevOps clones no longer fill the error strip; the board shows one muted line per unsupported forge (`skipped` in `/api/pipeline`). (#366)

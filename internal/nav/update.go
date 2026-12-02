@@ -228,6 +228,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.cfg.DebugKeys != "" {
 			logKey(m.cfg.DebugKeys, msg)
 		}
+		// A notice is seen once: any keypress gives the hint line back, esc and
+		// selection moves included. This runs before the handlers so a notice the
+		// key itself produces (overview enter, "cloning …", a launch error) is set
+		// afterwards and survives until the next key. The key is not swallowed.
+		// Severity-aware clearing is #287.
+		m.status = "ready"
 		if m.screen == screenOverview {
 			if msg.String() == "q" || msg.String() == "ctrl+c" {
 				return m, tea.Quit
