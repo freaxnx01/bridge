@@ -37,8 +37,8 @@ func bot(body string) forge.Comment { return forge.Comment{Author: "github-actio
 
 func TestAttemptCount_CountsRealPipelineReportsOnly(t *testing.T) {
 	comments := []forge.Comment{
-		bot(report("31", "2.40")),                                       // attempt
-		bot(report("0", "0.00")),                                        // non-start
+		bot(report("31", "2.40")), // attempt
+		bot(report("0", "0.00")),  // non-start
 		bot("## ai-implement paused\n\n**Turns:** 3 · **Cost:** $0.10"), // pause: not a run report
 		{Author: "someone", Body: report("9", "1.00")},                  // untrusted author
 		bot("Re-dispatched by `bridge dispatch` (retry: x)."),
