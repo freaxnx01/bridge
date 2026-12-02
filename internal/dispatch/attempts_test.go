@@ -58,20 +58,20 @@ func TestAttemptCount_ReportsWithoutMarker_Counted(t *testing.T) {
 	}
 }
 
-// The heading is recognised on its own line, not as the body's prefix: a report
-// that gains a preamble or a leading blank line must still count, because an
-// unrecognised heading reads as zero attempts and the cap never fires.
-func TestAttemptCount_HeadingNotAtBodyStart_Counted(t *testing.T) {
+// The heading counts only as the body's prefix, exactly like
+// check-attempt-cap.sh's `startswith("## ai-implement run")`. Matching it on any
+// line would count attempts the pipeline does not, and bridge would skip an
+// issue the pipeline would still run.
+func TestAttemptCount_HeadingNotAtBodyStart_NotCounted(t *testing.T) {
 	cases := []struct {
 		name string
 		body string
 		want int
 	}{
-		{"leading blank line", "\n" + report("31", "2.40"), 1},
-		{"preamble before the heading", "_run 3 of 3_\n\n" + report("31", "2.40"), 1},
-		{"leading blank line, non-start", "\n" + report("0", "0.00"), 0},
+		{"leading blank line", "\n" + report("31", "2.40"), 0},
+		{"preamble before the heading", "_run 3 of 3_\n\n" + report("31", "2.40"), 0},
 		{"heading quoted in a blockquote", "> ## ai-implement run\n\n**Turns:** 31 · **Cost:** $2.40", 0},
-		{"paused report after a blank line", "\n## ai-implement paused\n\n**Turns:** 3 · **Cost:** $0.10", 0},
+		{"paused report", "## ai-implement paused\n\n**Turns:** 3 · **Cost:** $0.10", 0},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
