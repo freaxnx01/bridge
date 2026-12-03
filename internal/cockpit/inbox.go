@@ -235,16 +235,29 @@ func sortBySince(cards []InboxCard) {
 	slices.SortStableFunc(cards, func(x, y InboxCard) int { return x.Since.Compare(y.Since) })
 }
 
-// withCommentErrs adds one entry per failed comment fetch, keyed like the
-// board's source errors.
+// withCommentErrs adds one entry per failed comment fetch of an inbox
+// candidate, keyed like the board's source errors. The collector also reads
+// dispatch-eligible issues' threads; the inbox has no card for those, so
+// listing them would be an error row pointing at nothing.
 func withCommentErrs(errs map[string]string, rd RepoData) map[string]string {
 	for number, msg := range rd.CommentErrs {
+		if !hasInboxCandidateNumber(rd, number) {
+			continue
+		}
 		if errs == nil {
 			errs = map[string]string{}
 		}
 		errs[fmt.Sprintf("comments %s#%d", repoName(rd), number)] = msg
 	}
 	return errs
+}
+
+// hasInboxCandidateNumber reports whether the repo's snapshot holds number as
+// an inbox candidate.
+func hasInboxCandidateNumber(rd RepoData, number int) bool {
+	return slices.ContainsFunc(rd.Issues, func(i forge.Issue) bool {
+		return i.Number == number && isInboxCandidate(i.Labels)
+	})
 }
 
 // withMergeErrs adds one entry per failed merge-evidence read, keyed like the

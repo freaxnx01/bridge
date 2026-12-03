@@ -793,8 +793,9 @@ func commentTargets(rd RepoData) map[int]bool {
 // fetchComments reads the comment thread of every inbox candidate and
 // dispatch-eligible issue, skipping an issue whose Updated has not moved since
 // the cached read. A failure is per issue and never fails the repo: the stale
-// thread stays and the error shows on the card, so a card cannot silently
-// disappear.
+// thread stays and the failure stays visible — an inbox candidate's as an
+// inbox error row, a dispatch-only issue's as the preview's `comments
+// unreadable` — so neither a card nor a verdict silently disappears.
 func (c *Collector) fetchComments(ctx context.Context, r core.Repo, issues []forge.Issue, want map[int]bool) (map[int][]forge.Comment, map[int]string) {
 	out := map[int][]forge.Comment{}
 	var errs map[int]string

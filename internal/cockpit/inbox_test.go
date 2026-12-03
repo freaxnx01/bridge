@@ -313,6 +313,26 @@ func TestBuildInbox_CommentErrs_InErrors(t *testing.T) {
 	}
 }
 
+// A dispatch-eligible issue without an inbox label gets its thread read too,
+// but the inbox has no card to hang the failure on — it surfaces as the board
+// preview's `comments unreadable` instead.
+func TestBuildInbox_CommentErrOnDispatchOnlyIssue_NotListed(t *testing.T) {
+	rd := inboxRepo([]forge.Issue{
+		inboxIssue(7),
+		inboxIssue(8, dispatch.LabelAIImplement, dispatch.LabelAIFailed),
+	}, nil, nil)
+	rd.CommentErrs = map[int]string{7: "boom", 8: "boom"}
+
+	ib := buildInbox(rd)
+
+	if got := ib.Errors["comments o/a#8"]; got != "boom" {
+		t.Errorf("Errors = %v, want comments o/a#8 -> boom", ib.Errors)
+	}
+	if _, listed := ib.Errors["comments o/a#7"]; listed {
+		t.Errorf("Errors = %v, want no entry for the issue without a card", ib.Errors)
+	}
+}
+
 func TestBuildInbox_Empty_NonNilSlices(t *testing.T) {
 	raw, err := json.Marshal(buildInbox())
 	if err != nil {
