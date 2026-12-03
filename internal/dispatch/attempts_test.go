@@ -100,6 +100,16 @@ func TestAttemptCount_ConfiguredBot_Counted(t *testing.T) {
 	}
 }
 
+// GitHub logins are case-insensitively unique, and the merge card matches the
+// same BRIDGE_PIPELINE_BOTS list by fold: one list must not silently work for
+// merge cards and not for the cap.
+func TestAttemptCount_BotLoginCase_Counted(t *testing.T) {
+	comments := []forge.Comment{{Author: "Bridge-Pipeline[Bot]", Body: report("31", "2.40")}}
+	if got := AttemptCount(comments, []string{"bridge-pipeline[bot]"}); got != 1 {
+		t.Errorf("AttemptCount(mixed case) = %d, want 1", got)
+	}
+}
+
 func TestAttemptCount_NilBots_DefaultsToActionsBot(t *testing.T) {
 	comments := []forge.Comment{bot(report("31", "2.40"))}
 	if got := AttemptCount(comments, nil); got != 1 {

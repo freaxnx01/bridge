@@ -55,7 +55,7 @@ func AttemptCount(comments []forge.Comment, bots []string) int {
 	}
 	n := 0
 	for _, c := range comments {
-		if !slices.Contains(trusted, c.Author) || !strings.HasPrefix(c.Body, runReportHeading) {
+		if !trustedAuthor(trusted, c.Author) || !strings.HasPrefix(c.Body, runReportHeading) {
 			continue
 		}
 		if !IsNonStartReport(c.Body) {
@@ -63,6 +63,14 @@ func AttemptCount(comments []forge.Comment, bots []string) int {
 		}
 	}
 	return n
+}
+
+// trustedAuthor reports whether login is one of the trusted identities,
+// matched by fold like the cockpit's merge card matches the same configured
+// list. GitHub logins are case-insensitively unique, so folding cannot admit a
+// second account and cannot overcount.
+func trustedAuthor(trusted []string, login string) bool {
+	return slices.ContainsFunc(trusted, func(b string) bool { return strings.EqualFold(b, login) })
 }
 
 // AttemptCapReason returns the skip reason when count has reached max. A max
