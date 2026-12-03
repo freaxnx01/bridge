@@ -69,6 +69,13 @@ type Inbox struct {
 type InboxInput struct {
 	Repos []RepoData
 	Now   time.Time
+	// MaxAttempts is the dispatcher's limits.max_attempts. A retry candidate
+	// that reached it is refused before the pipeline can park it, so the inbox
+	// derives the parked card itself. Zero disables the derivation.
+	MaxAttempts int
+	// Bots are the identities whose run reports count as attempts, like the
+	// dispatcher's. Empty means dispatch.DefaultPipelineBot alone.
+	Bots []string
 }
 
 // IssueRef names the issue an IssueDetail is about.
@@ -92,7 +99,7 @@ func BuildInbox(in InboxInput) Inbox {
 	ib := Inbox{Cards: []InboxCard{}, Waiting: []InboxCard{}, Parked: []InboxCard{}}
 	for _, rd := range in.Repos {
 		for _, i := range rd.Issues {
-			c, ok := classify(rd, i, in.Now)
+			c, ok := classify(in, rd, i)
 			switch {
 			case !ok:
 			case c.Kind == CardParked:
@@ -135,7 +142,7 @@ func BuildIssueDetail(repo string, i forge.Issue, comments []forge.Comment) Issu
 // an inbox candidate of a wired GitHub repo, when its comments have never been
 // read — an unread issue must never read as "no run marker" — or when its
 // NextAction is ActionNone.
-func classify(rd RepoData, i forge.Issue, now time.Time) (InboxCard, bool) {
+func classify(in InboxInput, rd RepoData, i forge.Issue) (InboxCard, bool) {
 	if rd.Forge != "github" || !rd.Wired || !isInboxCandidate(i.Labels) {
 		return InboxCard{}, false
 	}
@@ -145,7 +152,7 @@ func classify(rd RepoData, i forge.Issue, now time.Time) (InboxCard, bool) {
 	}
 	// The same constructor the dispatcher's retry pass uses, so a guarded retry
 	// (rows 15a-15c) reads here exactly as it does there.
-	s := dispatch.StateFor(i, comments, rd.Runs, rd.PRs, now)
+	s := dispatch.StateFor(i, comments, rd.Runs, rd.PRs, in.Now)
 	action := dispatch.NextAction(s)
 	kind, ok := cardKind(action)
 	if !ok {
@@ -153,14 +160,29 @@ func classify(rd RepoData, i forge.Issue, now time.Time) (InboxCard, bool) {
 		// still owed is the merge of the PR it opened.
 		return mergeCard(rd, i)
 	}
+	reason := action.Reason
+	if capped, atCap := cappedRetry(action, comments, in.MaxAttempts, in.Bots); atCap {
+		kind, reason = CardParked, capped
+	}
 	c := InboxCard{
 		Forge: rd.Forge, Repo: repoName(rd), Number: i.Number, Title: i.Title, URL: i.URL,
-		Kind: kind, Reason: action.Reason, Since: i.Updated,
+		Kind: kind, Reason: reason, Since: i.Updated,
 	}
 	if s.HasRun {
 		c.Run, c.Since = &s.Run, s.Run.Posted
 	}
 	return c, true
+}
+
+// cappedRetry reports the parked reason of a retry whose trusted attempts
+// reached the dispatcher's cap. The dispatcher refuses such a retry before the
+// label swap, so the pipeline never runs and never parks it: without this the
+// issue would read as an ordinary retry card nothing will ever retry.
+func cappedRetry(a dispatch.Action, comments []forge.Comment, max int, bots []string) (string, bool) {
+	if a.Kind != dispatch.ActionRetry || max <= 0 {
+		return "", false
+	}
+	return dispatch.AttemptCapReason(dispatch.AttemptCount(comments, bots), max)
 }
 
 // mergeCard is the card of an ai:done issue the collector gathered merge

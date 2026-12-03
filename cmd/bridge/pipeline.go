@@ -157,6 +157,16 @@ func cockpitSources(resolve clientResolver, bots []string) cockpit.Sources {
 			return liveEvidence(ctx, resolve, bots, r, pr)
 		},
 		Bots: bots,
+		// The inbox follows the same cap each preview tick does. A load error
+		// reports 0 — the preview already surfaces the error itself, and
+		// guessing a cap would park cards on a typo.
+		MaxAttempts: func() int {
+			cfg, err := loadDispatchConfig()
+			if err != nil {
+				return 0
+			}
+			return cfg.Limits.MaxAttempts
+		},
 		Sessions: func(ctx context.Context) ([]agentview.Session, error) {
 			return agentview.List(ctx, agentview.ExecRunner{})
 		},

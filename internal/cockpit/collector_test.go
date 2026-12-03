@@ -260,6 +260,30 @@ func TestCollector_CollectIssues_InboxCandidateWithoutGateCandidate_FetchesPRs(t
 	}
 }
 
+// A Sources without MaxAttempts (and a config load error, which reports 0)
+// must leave the inbox exactly as it was before the cap existed.
+func TestCollector_Inbox_NilMaxAttempts_NoDerivedParking(t *testing.T) {
+	w := newWorld(ghRepo("a"))
+	w.wired["o/a"] = true
+	w.issues["o/a"] = []forge.Issue{gh(1, dispatch.LabelAIImplement, dispatch.LabelAIFailed)}
+	w.comments["o/a#1"] = []forge.Comment{
+		attemptReport("github-actions[bot]", t0.Add(-5*time.Hour)),
+		attemptReport("github-actions[bot]", t0.Add(-4*time.Hour)),
+		nonStartMarker(t0.Add(-2 * time.Hour)),
+	}
+	c := NewCollector(w.sources(), DefaultIntervals(), fixedNow, nil)
+
+	c.CollectIssues(context.Background())
+
+	ib := c.Inbox()
+	if len(ib.Parked) != 0 {
+		t.Errorf("Parked = %+v, want none", ib.Parked)
+	}
+	if len(ib.Cards) != 1 || ib.Cards[0].Kind != CardRetry {
+		t.Fatalf("Cards = %+v, want one retry card", ib.Cards)
+	}
+}
+
 func TestCollector_CollectRuns_OnlyReposWithAIImplementIssue(t *testing.T) {
 	w := newWorld(ghRepo("a"), ghRepo("b"))
 	w.issues["o/a"] = []forge.Issue{gh(1, dispatch.LabelAIImplement)}

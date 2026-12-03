@@ -313,6 +313,70 @@ func TestBuildInbox_CommentErrs_InErrors(t *testing.T) {
 	}
 }
 
+// attemptReport is a run report the attempt cap counts: a real attempt by
+// author, carrying no marker of its own.
+func attemptReport(author string, at time.Time) forge.Comment {
+	return forge.Comment{
+		ID: 2, Author: author, Created: at,
+		Body: "## ai-implement run\n\n**Duration:** 9m · **Turns:** 20 · **Cost:** $1.50",
+	}
+}
+
+// nonStartMarker carries the retry-worthy marker the card is read from while
+// counting as no attempt (0 turns and $0.00), so a fixture states its attempt
+// count in attemptReport comments alone.
+func nonStartMarker(at time.Time) forge.Comment {
+	return forge.Comment{
+		ID: 3, Author: "github-actions[bot]", Created: at,
+		Body: "## ai-implement run\n\n**Turns:** 0 · **Cost:** $0.00\n" +
+			`<!-- ai-run: {"v":1,"class":"rate_limit","decision":"stop","attempt":2} -->`,
+	}
+}
+
+// A retry nothing will ever retry — the attempt cap refuses it before the
+// pipeline can park it — reads as parked, not as a card the operator can act on.
+func TestBuildInbox_RetryAtAttemptCap(t *testing.T) {
+	tests := []struct {
+		name        string
+		reportBy    string
+		maxAttempts int
+		bots        []string
+		wantBucket  string
+		wantKind    string
+		wantReason  string
+	}{
+		{"at the cap", "github-actions[bot]", 2, nil,
+			"parked", CardParked, "attempt cap 2/2"},
+		{"cap disabled", "github-actions[bot]", 0, nil,
+			"cards", CardRetry, "rate_limit, retries exhausted"},
+		{"below the cap", "github-actions[bot]", 3, nil,
+			"cards", CardRetry, "rate_limit, retries exhausted"},
+		{"untrusted author", "someone", 2, nil,
+			"cards", CardRetry, "rate_limit, retries exhausted"},
+		{"configured author", "someone", 2, []string{"someone"},
+			"parked", CardParked, "attempt cap 2/2"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rd := inboxRepo([]forge.Issue{inboxIssue(1, dispatch.LabelAIImplement, dispatch.LabelAIFailed)},
+				nil, map[int][]forge.Comment{1: {
+					attemptReport(tc.reportBy, inboxNow.Add(-5*time.Hour)),
+					attemptReport(tc.reportBy, inboxNow.Add(-4*time.Hour)),
+					nonStartMarker(inboxNow.Add(-2 * time.Hour)),
+				}})
+
+			bucket, card := only(t, BuildInbox(InboxInput{
+				Repos: []RepoData{rd}, Now: inboxNow, MaxAttempts: tc.maxAttempts, Bots: tc.bots,
+			}))
+
+			if bucket != tc.wantBucket || card.Kind != tc.wantKind || card.Reason != tc.wantReason {
+				t.Errorf("got %s/%s/%q, want %s/%s/%q",
+					bucket, card.Kind, card.Reason, tc.wantBucket, tc.wantKind, tc.wantReason)
+			}
+		})
+	}
+}
+
 // A dispatch-eligible issue without an inbox label gets its thread read too,
 // but the inbox has no card to hang the failure on — it surfaces as the board
 // preview's `comments unreadable` instead.
