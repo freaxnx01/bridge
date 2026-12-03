@@ -6,7 +6,7 @@ Issue: #385. Parent design: `2026-11-11-cockpit-today-design.md` (item 7).
 
 The Pipeline board folds an `enrichment-ongoing` issue unchanged for 6 h+ into
 **Stuck enriching** (`web/src/lib/running.js:5-26`), but offers no fix. On
-2026-11-11 `anim-bossinfo-ch/BI-ArchiveUploader` #612/#614 held a dead lock for
+2026-11-11 `contoso-ch/EX-ArchiveUploader` #612/#614 held a dead lock for
 20 days until it was removed by hand. A dead lock also blocks `/enrich` itself
 (its Step 1.5 stops on a fresh label), so the card cannot be re-enriched either.
 
@@ -118,7 +118,7 @@ state that matters.
 - **A5** [med] The stored token has label-write scope on every repo whose card
   can be stuck. Evidence: `GithubClient.RemoveLabel` exists (`github.go:1127`) but
   has no non-test caller yet, and the cockpit collector only reads, so write
-  scope for the BI-ArchiveUploader owner is unproven. A forge 403 surfaces as `502 forge call failed`.
+  scope for the EX-ArchiveUploader owner is unproven. A forge 403 surfaces as `502 forge call failed`.
 - **A6** [high] "Stuck" stays client-defined (6 h) with a duplicated Go
   constant. Rejected: a `stuck` flag on `RunningCard`, which edits `board.go`
   (#366 territory) and moves the existing frontend rule.

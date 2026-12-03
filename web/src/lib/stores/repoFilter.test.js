@@ -37,7 +37,7 @@ function fakeWin({ search = '', hash = '', stored = null, throws = false } = {})
 describe('ownerOf', () => {
   it('is the repo up to the last slash', () => {
     expect(ownerOf('o/a')).toBe('o')
-    expect(ownerOf('DMS cross-customer projects/r')).toBe('DMS cross-customer projects')
+    expect(ownerOf('Shared projects/r')).toBe('Shared projects')
     expect(ownerOf('')).toBe('')
   })
 })
@@ -62,14 +62,14 @@ describe('matches', () => {
   })
 
   it('hides items of other owners', () => {
-    const f = { forge: 'github', owner: 'anim-bossinfo-ch', repos: [] }
+    const f = { forge: 'github', owner: 'contoso-ch', repos: [] }
     expect(matches(f, item('github', 'freaxnx01/bridge'))).toBe(false)
-    expect(matches(f, item('github', 'anim-bossinfo-ch/X'))).toBe(true)
+    expect(matches(f, item('github', 'contoso-ch/X'))).toBe(true)
   })
 
   it('matches an ADO project owner with spaces', () => {
-    const f = { forge: 'ado', owner: 'DMS cross-customer projects', repos: [] }
-    expect(matches(f, item('ado', 'DMS cross-customer projects/r'))).toBe(true)
+    const f = { forge: 'ado', owner: 'Shared projects', repos: [] }
+    expect(matches(f, item('ado', 'Shared projects/r'))).toBe(true)
   })
 
   it('keeps same-named repos on two forges apart', () => {
@@ -153,7 +153,7 @@ describe('query round-trip', () => {
   })
 
   it('round-trips an owner with spaces and parentheses', () => {
-    const filter = { forge: 'ado', owner: 'Avaloq Sourcing (ASSL)', repos: ['ado:Avaloq Sourcing (ASSL)/core'] }
+    const filter = { forge: 'ado', owner: 'Avaloq Sourcing (FABRIKAM)', repos: ['ado:Avaloq Sourcing (FABRIKAM)/core'] }
     expect(parseQuery(toQuery(filter, ''))).toEqual(filter)
   })
 })
@@ -173,11 +173,11 @@ describe('initRepoFilter', () => {
 
   it('prefers a URL filter that only names a forge and an owner', () => {
     const win = fakeWin({
-      search: '?forge=github&owner=anim-bossinfo-ch',
+      search: '?forge=github&owner=contoso-ch',
       stored: '{"forge":"ado","owner":"","repos":[]}',
     })
     const stop = initRepoFilter(win)
-    expect(get(repoFilter)).toEqual({ forge: 'github', owner: 'anim-bossinfo-ch', repos: [] })
+    expect(get(repoFilter)).toEqual({ forge: 'github', owner: 'contoso-ch', repos: [] })
     stop()
   })
 

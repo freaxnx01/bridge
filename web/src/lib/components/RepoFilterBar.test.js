@@ -8,7 +8,7 @@ import { repoFilter, clearFilter } from '../stores/repoFilter.js'
 const repos = [
   { forge: 'github', owner: 'freaxnx01', name: 'bridge' },
   { forge: 'github', owner: 'freaxnx01', name: 'agent-workflow' },
-  { forge: 'github', owner: 'anim-bossinfo-ch', name: 'ArchiveRestApiNextGen' },
+  { forge: 'github', owner: 'contoso-ch', name: 'ArchiveServiceNextGen' },
   { forge: 'ado', owner: 'personal', name: 'sandbox' },
 ]
 
@@ -43,7 +43,7 @@ describe('RepoFilterBar', () => {
 
   it('shows the owners of the picked forge and picks one', async () => {
     renderBar({ ...noFilter, forge: 'github' })
-    expect(chipTexts('Owner')).toEqual(['All', 'anim-bossinfo-ch 1', 'freaxnx01 2'])
+    expect(chipTexts('Owner')).toEqual(['All', 'contoso-ch 1', 'freaxnx01 2'])
 
     await fireEvent.click(screen.getByRole('button', { name: 'freaxnx01 2' }))
     expect(get(repoFilter).owner).toBe('freaxnx01')
@@ -82,7 +82,7 @@ describe('RepoFilterBar', () => {
     renderBar({ ...noFilter, forge: 'github', owner: 'freaxnx01' })
     await openDropdown()
     expect(screen.getByText('freaxnx01')).toBeTruthy()
-    expect(screen.queryByText('anim-bossinfo-ch')).toBeNull()
+    expect(screen.queryByText('contoso-ch')).toBeNull()
   })
 
   it('narrows the rows by the search text', async () => {

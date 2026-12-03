@@ -55,7 +55,7 @@ func TestCockpitSources_Issues_UnsupportedForge_ReportsSkip(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			r := core.Repo{Forge: c.forge, Owner: "bossDMS", Name: "x"}
+			r := core.Repo{Forge: c.forge, Owner: "contosoDMS", Name: "x"}
 			_, err := src.Issues(context.Background(), r)
 			if !errors.Is(err, c.want) {
 				t.Fatalf("err = %v, want %v", err, c.want)
@@ -128,13 +128,13 @@ git commit -m "fix(cockpit): report unsupported forges as a skip, not a missing 
 
 ```go
 func adoRepo(name string) core.Repo {
-	return core.Repo{Forge: "ado", Owner: "bossDMS", Name: name, Path: "/r/" + name}
+	return core.Repo{Forge: "ado", Owner: "contosoDMS", Name: name, Path: "/r/" + name}
 }
 
 func TestCollector_UnsupportedForge_SkippedNotError(t *testing.T) {
 	w := newWorld(ghRepo("a"), adoRepo("x"), adoRepo("y"))
-	w.issuesErr["bossDMS/x"] = fmt.Errorf("%w: ado", ErrForgeUnsupported)
-	w.issuesErr["bossDMS/y"] = fmt.Errorf("%w: ado", ErrForgeUnsupported)
+	w.issuesErr["contosoDMS/x"] = fmt.Errorf("%w: ado", ErrForgeUnsupported)
+	w.issuesErr["contosoDMS/y"] = fmt.Errorf("%w: ado", ErrForgeUnsupported)
 	w.issuesErr["o/a"] = errors.New("boom")
 	c := NewCollector(w.sources(), DefaultIntervals(), fixedNow, nil)
 
@@ -152,12 +152,12 @@ func TestCollector_UnsupportedForge_SkippedNotError(t *testing.T) {
 
 func TestCollector_RepoTurnsUnsupported_ClearsOldError(t *testing.T) {
 	w := newWorld(adoRepo("x"))
-	w.issuesErr["bossDMS/x"] = errors.New("boom")
+	w.issuesErr["contosoDMS/x"] = errors.New("boom")
 	c := NewCollector(w.sources(), DefaultIntervals(), fixedNow, nil)
 	ctx := context.Background()
 	c.CollectIssues(ctx)
 
-	w.issuesErr["bossDMS/x"] = fmt.Errorf("%w: ado", ErrForgeUnsupported)
+	w.issuesErr["contosoDMS/x"] = fmt.Errorf("%w: ado", ErrForgeUnsupported)
 	c.CollectIssues(ctx)
 
 	if got := c.Board().Errors; len(got) != 0 {

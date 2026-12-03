@@ -23,7 +23,7 @@ The cache is not decorative. Two features read it through `MergeRepoMeta`:
   basename doesn't match (`cmd/bridge/open.go:122-126`).
 - **`bridge __complete-meta <prefix>`** does the same for tab completion
   (`cmd/bridge/completion.go:86-88`) — the mechanism `README.md:202` describes for
-  `bridge nextgen<TAB>` → `ArchiveRestApiNextGen`.
+  `bridge nextgen<TAB>` → `ArchiveServiceNextGen`.
 
 Both silently degrade as the cache ages, and no command can refresh it. A repo
 created or re-described after the bash era is invisible to keyword search forever.

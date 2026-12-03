@@ -19,7 +19,7 @@ $ bridge open nextgen<tab>     # bash
 
 The previous bash implementation matched first against a basename cache,
 then fell back to searching `repo-meta.json` (description + topics). That
-fallback is what made `nextgen<tab>` resolve to `ArchiveRestApiNextGen`
+fallback is what made `nextgen<tab>` resolve to `ArchiveServiceNextGen`
 even though the substring `nextgen` is not in the basename.
 
 Bridge is a repo-launcher whose value proposition is fast local-repo
@@ -155,7 +155,7 @@ Mapped from the issue:
 
 - [x] `bridge open <tab>` completes basenames (case-insensitive) in bash.
 - [x] Same in PowerShell.
-- [x] `bridge open nextgen<tab>` resolves to `ArchiveRestApiNextGen` —
+- [x] `bridge open nextgen<tab>` resolves to `ArchiveServiceNextGen` —
       **provided `repo-meta.json` exists and contains `next-gen` in
       topics/description**. The completion code is wired; the data
       availability depends on the follow-up writer issue.

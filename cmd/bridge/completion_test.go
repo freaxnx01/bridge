@@ -131,7 +131,7 @@ func TestCompleteMetaSubcommand(t *testing.T) {
 }
 
 func TestCompleteMetaBasenameSubstring(t *testing.T) {
-	// `bridge nextgen<TAB>` should expand to ArchiveRestApiNextGen via
+	// `bridge nextgen<TAB>` should expand to ArchiveServiceNextGen via
 	// basename substring match (the user's primary case). Cobra's primary
 	// completion only does prefix; the augmenter falls back to
 	// __complete-meta, which must return basename-substring hits in

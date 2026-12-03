@@ -237,8 +237,8 @@ takes `herdr pane run <pane_id> "code ."` instead of `agent start`, with no
 
 **Agent name.** Herdr names must match `[a-z][a-z0-9_-]{0,31}` and be unique
 among live agents. `core.SlotID` (`internal/core/slot.go:27`) satisfies
-neither: the local tree contains `BI_ExportSQLiteToCsv`, `Avaloq` and `ASSL`
-(uppercase), and `quilvest-archiverestapi-wt-<name>` exceeds 32 characters. So
+neither: the local tree contains `BI_ExportSQLiteToCsv`, `Avaloq` and `FABRIKAM`
+(uppercase), and `quilvest-archiveservice-wt-<name>` exceeds 32 characters. So
 `agentName(slot, taken []string) string`:
 
 1. lowercase;
@@ -408,7 +408,7 @@ Per the Go overlay: table-driven, stdlib only, hand-rolled fakes, green under
   root, trailing slash, path containing `.worktrees` as a repo name component.
 
 - `agentName` — the real awkward names (`BI_ExportSQLiteToCsv`, `Avaloq`,
-  `ASSL`, `quilvest-archiverestapi-wt-featurebranch`), leading-digit input,
+  `FABRIKAM`, `quilvest-archiveservice-wt-featurebranch`), leading-digit input,
   collision suffixing, the 32-char boundary.
 
 - JSON decoding — **golden files in `internal/herdr/testdata/`** captured from

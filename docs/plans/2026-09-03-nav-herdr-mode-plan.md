@@ -1167,9 +1167,9 @@ func TestAgentName_SanitizesToALegalHerdrName(t *testing.T) {
 		{"trailing separators are trimmed", "repo--", nil, "repo"},
 		{
 			"over 32 chars is truncated",
-			"quilvest-archiverestapi-wt-featurebranch",
+			"quilvest-archiveservice-wt-featurebranch",
 			nil,
-			"quilvest-archiverestapi-wt-featu",
+			"quilvest-archiveservice-wt-featu",
 		},
 		{
 			"collision gets a numeric suffix",
@@ -1185,9 +1185,9 @@ func TestAgentName_SanitizesToALegalHerdrName(t *testing.T) {
 		},
 		{
 			"a suffix on a max-length name still fits in 32",
-			"quilvest-archiverestapi-wt-featurebranch",
-			[]string{"quilvest-archiverestapi-wt-featu"},
-			"quilvest-archiverestapi-wt-fea-2",
+			"quilvest-archiveservice-wt-featurebranch",
+			[]string{"quilvest-archiveservice-wt-featu"},
+			"quilvest-archiveservice-wt-fea-2",
 		},
 	}
 	for _, tt := range tests {

@@ -167,7 +167,7 @@ where practical. They start at the later of the "since" anchor and the first
 journal record, so a fresh install never shows a false gap.
 
 **Host:** `bridge-dispatch.timer`, `bridge-serve.service` and
-`bridge-mcp.service` all run on the same host (srvdmsk8s01, verified
+`bridge-mcp.service` all run on the same host (buildhost01, verified
 2026-11-11), so the journal is a local file. Running serve on another host is
 out of scope.
 
@@ -235,7 +235,7 @@ get folded into its design. It gets its own `/ui:brainstorm` → `/ui:flow`.
    on:* #371, 3. *Milestone:* Cockpit Today.
 7. (#385) **`feat(webui): clear a stuck enrichment lock from the board`** — "Stuck
    enriching" cards get *Clear lock* / *Clear & re-enrich* (confirmed, guarded).
-   Seen live on 2026-11-11: BI-ArchiveUploader #612/#614 held a dead lock for
+   Seen live on 2026-11-11: EX-ArchiveUploader #612/#614 held a dead lock for
    20 days. *Depends on:* #368 (cockpit rework). *Milestone:* Cockpit Today.
 8. (freaxnx01/agent-workflow#593) **`feat(review): add a machine-readable verdict marker to the AI review comment`**
    (repo: freaxnx01/agent-workflow) — Same idea as ADR-021 for the review

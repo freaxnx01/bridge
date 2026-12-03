@@ -12,7 +12,7 @@ import (
 )
 
 // ADOClient queries Azure DevOps Git repositories.
-// orgURL is the full org URL, e.g. https://dev.azure.com/bossinfo.
+// orgURL is the full org URL, e.g. https://dev.azure.com/contoso.
 // Auth uses HTTP Basic with empty username + PAT.
 type ADOClient struct {
 	token  string

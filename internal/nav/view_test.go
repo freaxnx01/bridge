@@ -800,7 +800,7 @@ func detailSet(nBranches, nCommits, nStatus int, branch, subject, path string) *
 
 func TestView_Dash_DetailColumn_FrameNeverExceedsPane(t *testing.T) {
 	long := "fix(release): never write a partial issue index, and keep the changelog's file mode (#555) (#559) — again"
-	longBranch := "worktree-assl-portal-sso-follow-up-for-the-customer-standard-package-and-more"
+	longBranch := "worktree-fabrikam-portal-sso-follow-up-for-the-customer-standard-package-and-more"
 	longPath := "correspondence/2026-10-21-roadmap-product-effort-estimate-for-the-customer-standard-package"
 	sets := []struct {
 		name string

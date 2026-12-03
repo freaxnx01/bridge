@@ -126,7 +126,7 @@ STUB
     cat > "$stubdir/bridge" <<'STUB'
 #!/usr/bin/env bash
 if [ "$1" = "__complete-meta" ]; then
-    echo "ArchiveRestApiNextGen"
+    echo "ArchiveServiceNextGen"
     exit 0
 fi
 # Anything else from this stub is unexpected in this test.
@@ -144,7 +144,7 @@ STUB
         printf '%s\n' \"\${COMPREPLY[@]}\"
     "
     [ "$status" -eq 0 ]
-    [[ "$output" == *"ArchiveRestApiNextGen"* ]]
+    [[ "$output" == *"ArchiveServiceNextGen"* ]]
     rm -rf "$stubdir"
 }
 

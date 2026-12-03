@@ -31,7 +31,7 @@ flight; this file is the resume point for follow-up work.
 ## Open / next
 
 1. bridge#402: the preview must evaluate exactly the tick's repo set. Its global count
-   currently includes anim-bossinfo-ch repos.
+   currently includes contoso-ch repos.
 2. bridge#401: budget rung per subscription. Then do the TODO.md item "Calibrate
    window_budget_usd" and turn the rung back on.
 3. bridge#400: skip issues at the pipeline's attempt cap.

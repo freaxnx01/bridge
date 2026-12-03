@@ -40,10 +40,10 @@ func (c *labelClient) CommentIssue(_ context.Context, _, _ string, _ int, body s
 }
 
 func clearRepos() ([]core.Repo, error) {
-	return []core.Repo{{Forge: "github", Owner: "anim-bossinfo-ch", Name: "BI-ArchiveUploader"}}, nil
+	return []core.Repo{{Forge: "github", Owner: "contoso-ch", Name: "EX-ArchiveUploader"}}, nil
 }
 
-var clearReq = api.LaunchRequest{Repo: "anim-bossinfo-ch/BI-ArchiveUploader", Number: 612}
+var clearReq = api.LaunchRequest{Repo: "contoso-ch/EX-ArchiveUploader", Number: 612}
 
 var clearAt = func() time.Time { return time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC) }
 
@@ -54,11 +54,11 @@ func TestClearEnrichmentLock_Success_RemovesLabelThenComments(t *testing.T) {
 	if err := clearEnrichmentLock(context.Background(), resolve, clearRepos, clearAt, clearReq); err != nil {
 		t.Fatal(err)
 	}
-	if gotForge != "github" || gotOwner != "anim-bossinfo-ch" {
+	if gotForge != "github" || gotOwner != "contoso-ch" {
 		t.Fatalf("resolved %s/%s, want the repo owner's client", gotForge, gotOwner)
 	}
 	want := []string{
-		"remove anim-bossinfo-ch/BI-ArchiveUploader enrichment-ongoing",
+		"remove contoso-ch/EX-ArchiveUploader enrichment-ongoing",
 		"comment 🔓 Enrichment lock cleared from the cockpit at 2026-11-11T12:00:00Z",
 	}
 	if strings.Join(c.calls, "|") != strings.Join(want, "|") {

@@ -8,16 +8,16 @@ substring of each row's label (`filterRepos` in `internal/nav/format.go:122-134`
 to narrow with two independent fragments. For a deep ADO path the user must type a
 single contiguous substring, which the fragments don't form.
 
-Issue #155 asks for **space-separated terms with AND semantics**: `assl archive`
-should match `ado/ASSL Customer standard package/archiverestapi` because `assl`
-matches `ASSL` (in the owner segment) and `archive` matches `archiverestapi` (the
+Issue #155 asks for **space-separated terms with AND semantics**: `fabrikam archive`
+should match `ado/Fabrikam Sample project/archiveservice` because `fabrikam`
+matches `FABRIKAM` (in the owner segment) and `archive` matches `archiveservice` (the
 name), independently and case-insensitively.
 
 ## Goal (success criterion)
 
 Typing multiple whitespace-separated terms in the picker filter narrows the list to
 rows whose label contains **every** term (case-insensitive, order-independent).
-`assl archive` matches `ado/ASSL Customer standard package/archiverestapi`.
+`fabrikam archive` matches `ado/Fabrikam Sample project/archiveservice`.
 
 ## Decisions (settled during brainstorming)
 
@@ -84,8 +84,8 @@ yields `terms` of length one and behaves exactly as today.
   rows, as today. Note the Recent gate uses exact `== ""`, so a lone space hides the
   Recent section while the list stays unfiltered — a pre-existing degenerate behavior,
   acceptable and out of scope to "fix" here.
-- **Collapsed internal spaces** (`"assl   archive"`): `strings.Fields` yields
-  `[assl, archive]` — same as single spaces.
+- **Collapsed internal spaces** (`"fabrikam   archive"`): `strings.Fields` yields
+  `[fabrikam, archive]` — same as single spaces.
 - **Single term:** identical to current behavior.
 - **A term matching nothing:** row excluded (AND).
 
@@ -96,11 +96,11 @@ Table-driven tests on `filterRepos` (and/or `matchesAllTerms`) in
 
 - single-term match and non-match (regression: today's behavior preserved)
 - multi-term all-present → match; one term missing → excluded
-- case-insensitivity (`ASSL` vs `assl`)
-- order independence (`archive assl` matches the same row as `assl archive`)
-- the exact issue case: `assl archive` matches `ado/ASSL Customer standard package/archiverestapi`
+- case-insensitivity (`FABRIKAM` vs `fabrikam`)
+- order independence (`archive fabrikam` matches the same row as `fabrikam archive`)
+- the exact issue case: `fabrikam archive` matches `ado/Fabrikam Sample project/archiveservice`
 - whitespace-only query → all rows returned
-- collapsed internal whitespace (`"assl   archive"`) behaves like single spaces
+- collapsed internal whitespace (`"fabrikam   archive"`) behaves like single spaces
 
 Gates: `gofmt -l .` empty, `go vet ./...` clean, `golangci-lint run` clean,
 `go test -race ./...` green.
@@ -109,7 +109,7 @@ Gates: `gofmt -l .` empty, `go vet ./...` clean, `golangci-lint run` clean,
 
 - [ ] Space-separated filter terms are treated as independent AND conditions.
 - [ ] Matching is case-insensitive.
-- [ ] `assl archive` matches `ado/ASSL Customer standard package/archiverestapi`.
+- [ ] `fabrikam archive` matches `ado/Fabrikam Sample project/archiveservice`.
 - [ ] Term order in the query need not match the order in the target.
 - [ ] Table-driven tests cover single-term, multi-term (all-present and one-missing),
       and non-matching cases.
