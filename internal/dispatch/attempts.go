@@ -3,11 +3,18 @@ package dispatch
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/freaxnx01/bridge/internal/forge"
 )
+
+// DefaultPipelineBot is the identity GitHub Actions posts as, and the one
+// identity trusted when a fleet configures none. A repo whose pipeline runs
+// under its own App posts as that App's bot instead, which is why the trusted
+// logins are configurable (BRIDGE_PIPELINE_BOTS).
+const DefaultPipelineBot = "github-actions[bot]"
 
 // runReportHeading opens every report check-attempt-cap.sh counts. It is
 // matched as the body's prefix, exactly like the script's
@@ -37,13 +44,18 @@ func IsNonStartReport(body string) bool {
 }
 
 // AttemptCount counts the pipeline's run reports that were real attempts —
-// agent-workflow check-attempt-cap.sh's prior_attempts. Only the pipeline's
-// own identity counts (ADR-021): bridge may undercount a forged report, which
-// costs one wasted tick, but never overcounts, which would stall an issue.
-func AttemptCount(comments []forge.Comment) int {
+// agent-workflow check-attempt-cap.sh's prior_attempts. Only a trusted
+// pipeline identity counts (ADR-021): bridge may undercount a forged report,
+// which costs one wasted tick, but never overcounts, which would stall an
+// issue. An empty bots means DefaultPipelineBot alone.
+func AttemptCount(comments []forge.Comment, bots []string) int {
+	trusted := bots
+	if len(trusted) == 0 {
+		trusted = []string{DefaultPipelineBot}
+	}
 	n := 0
 	for _, c := range comments {
-		if c.Author != pipelineReportAuthor || !strings.HasPrefix(c.Body, runReportHeading) {
+		if !slices.Contains(trusted, c.Author) || !strings.HasPrefix(c.Body, runReportHeading) {
 			continue
 		}
 		if !IsNonStartReport(c.Body) {
@@ -67,7 +79,7 @@ func AttemptCapReason(count, max int) (string, bool) {
 // ApplyAttemptCap splits fresh candidates into those still dispatchable and
 // skip decisions for the ones whose prior attempts reached max. An unreadable
 // thread skips the issue for this tick rather than guessing it is under the cap.
-func ApplyAttemptCap(cs []Candidate, repos []RepoInput, max int) ([]Candidate, []Decision) {
+func ApplyAttemptCap(cs []Candidate, repos []RepoInput, max int, bots []string) ([]Candidate, []Decision) {
 	if max <= 0 {
 		return cs, nil
 	}
@@ -78,7 +90,7 @@ func ApplyAttemptCap(cs []Candidate, repos []RepoInput, max int) ([]Candidate, [
 	var keep []Candidate
 	var skips []Decision
 	for _, c := range cs {
-		if reason, skip := attemptSkip(byRepo[c.Owner+"/"+c.Repo], c.Issue.Number, max); skip {
+		if reason, skip := attemptSkip(byRepo[c.Owner+"/"+c.Repo], c.Issue.Number, max, bots); skip {
 			skips = append(skips, Decision{Candidate: c, Reason: reason})
 			continue
 		}
@@ -87,9 +99,9 @@ func ApplyAttemptCap(cs []Candidate, repos []RepoInput, max int) ([]Candidate, [
 	return keep, skips
 }
 
-func attemptSkip(r RepoInput, number, max int) (string, bool) {
+func attemptSkip(r RepoInput, number, max int, bots []string) (string, bool) {
 	if _, failed := r.CommentErrs[number]; failed {
 		return "comments unreadable", true
 	}
-	return AttemptCapReason(AttemptCount(r.Comments[number]), max)
+	return AttemptCapReason(AttemptCount(r.Comments[number], bots), max)
 }

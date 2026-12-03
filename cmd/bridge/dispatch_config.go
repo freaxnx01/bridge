@@ -13,6 +13,10 @@ import (
 // runs with a MAX_ATTEMPTS other than agent-workflow's default.
 const envMaxAttempts = "BRIDGE_DISPATCH_MAX_ATTEMPTS"
 
+// envPipelineBots names the logins whose run reports count as attempts — the
+// same list the merge card trusts.
+const envPipelineBots = "BRIDGE_PIPELINE_BOTS"
+
 // loadDispatchConfig is the single place the dispatcher's config is read:
 // the file over the defaults, then the environment over the file.
 func loadDispatchConfig() (dispatch.Config, error) {
@@ -26,6 +30,7 @@ func loadDispatchConfig() (dispatch.Config, error) {
 // applyDispatchEnv applies the dispatcher's environment overrides. A value
 // that is set but not a non-negative integer is an error, never ignored.
 func applyDispatchEnv(cfg dispatch.Config, getenv func(string) string) (dispatch.Config, error) {
+	cfg.PipelineBots = pipelineBots(getenv(envPipelineBots))
 	raw := strings.TrimSpace(getenv(envMaxAttempts))
 	if raw == "" {
 		return cfg, nil
