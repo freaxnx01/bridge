@@ -529,7 +529,11 @@ rejected for any other agent.
   that login here too — otherwise its re-review never counts and the card says
   `review on older commit`. Logins are matched case-insensitively, the way
   GitHub treats them. A verdict comment by anyone else is ignored, which
-  is what stops an approval anyone could post from enabling Merge.
+  is what stops an approval anyone could post from enabling Merge. The same
+  list decides which `## ai-implement run` reports count towards the
+  dispatcher's attempt cap — for the tick, the retry pass and the inbox's
+  parked cards alike (see [`dispatch.md`](dispatch.md), "Attempt cap"), so a
+  fleet that does not list its App bot never sees the cap fire.
 
 ## Known limits
 

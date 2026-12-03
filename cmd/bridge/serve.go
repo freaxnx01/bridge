@@ -237,7 +237,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	apiMux.Handle("/api/agents", agentsH)
 
 	clients := cachedClients(clientForMCP(reposRoots()))
-	bots := pipelineBots(os.Getenv("BRIDGE_PIPELINE_BOTS"))
+	bots := pipelineBots(os.Getenv(envPipelineBots))
 	collector := cockpit.NewCollector(cockpitSources(clients, bots), cockpit.DefaultIntervals(), time.Now, func(ev string) {
 		hub.Broadcast(web.Event{Type: ev})
 	})

@@ -379,7 +379,8 @@ func TestBuildInbox_RetryAtAttemptCap(t *testing.T) {
 
 // A dispatch-eligible issue without an inbox label gets its thread read too,
 // but the inbox has no card to hang the failure on — it surfaces as the board
-// preview's `comments unreadable` instead.
+// preview's `comments unreadable` instead, and with the attempt cap off the
+// thread feeds no decision whose failure would be worth a row.
 func TestBuildInbox_CommentErrOnDispatchOnlyIssue_NotListed(t *testing.T) {
 	rd := inboxRepo([]forge.Issue{
 		inboxIssue(7),

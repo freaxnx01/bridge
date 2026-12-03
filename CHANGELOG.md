@@ -140,7 +140,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cockpit inbox: a failed comment read no longer adds a `comments <repo>#<n>`
   error row for an issue the inbox shows no card for. Those are the
   dispatch-eligible issues whose threads the collector reads for the preview,
-  and their failures stay visible there as `comments unreadable`. (#420)
+  and their failures stay visible there as `comments unreadable` while the
+  attempt cap is on. With `limits.max_attempts: 0` such a thread feeds no
+  decision at all, so its read failure is now reported nowhere. (#420)
 - `bridge nav`: a footer status notice now clears on the next keypress and gives the
   key hints back, on the picker, dashboard, overview and agents screens — `esc` and
   selection moves included, and the key still performs its normal action. Previously

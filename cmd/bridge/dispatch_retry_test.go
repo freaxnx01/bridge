@@ -880,13 +880,17 @@ func TestDispatchSubcommands_RetryOnlyIsPersistent(t *testing.T) {
 	}
 }
 
+// attemptReport is a run report the attempt cap counts, posted by author —
+// which is the pipeline's own identity, Actions bot or configured App bot.
+func attemptReport(author, turns string) forge.Comment {
+	return forge.Comment{Author: author, Created: retryMarkerAt.Add(-time.Hour),
+		Body: "## ai-implement run\n\n**Turns:** " + turns + " · **Cost:** $1.00"}
+}
+
 func TestCollectRetries_AtAttemptCap_SkippedWithoutExtraCall(t *testing.T) {
-	report := func(turns string) forge.Comment {
-		return forge.Comment{Author: "github-actions[bot]", Created: retryMarkerAt.Add(-time.Hour),
-			Body: "## ai-implement run\n\n**Turns:** " + turns + " · **Cost:** $1.00"}
-	}
 	gh := &fakeRetryReader{issues: map[int][]forge.Comment{
-		43: {report("20"), report("25"), markerComment(rateLimitMarker, retryMarkerAt)},
+		43: {attemptReport("github-actions[bot]", "20"), attemptReport("github-actions[bot]", "25"),
+			markerComment(rateLimitMarker, retryMarkerAt)},
 	}}
 
 	cands, skips := collectRetries(context.Background(), gh,
@@ -900,5 +904,25 @@ func TestCollectRetries_AtAttemptCap_SkippedWithoutExtraCall(t *testing.T) {
 	}
 	if gh.issueCalls[43] != 1 {
 		t.Errorf("issue reads = %d, want 1", gh.issueCalls[43])
+	}
+}
+
+// The retry pass counts the attempts of the identities the fleet configured
+// (BRIDGE_PIPELINE_BOTS), not of the Actions bot alone: a pipeline posting
+// under its own App would otherwise be re-dispatched past its own cap forever.
+func TestCollectRetries_AtAttemptCapOfConfiguredBot_Skipped(t *testing.T) {
+	gh := &fakeRetryReader{issues: map[int][]forge.Comment{
+		43: {attemptReport("x[bot]", "20"), attemptReport("x[bot]", "25"),
+			markerComment(rateLimitMarker, retryMarkerAt)},
+	}}
+
+	cands, skips := collectRetries(context.Background(), gh,
+		[]dispatch.RepoInput{githubRepoInput(failedIssue(43))}, retryTickNow(), 2, []string{"x[bot]"})
+
+	if len(cands) != 0 {
+		t.Fatalf("cands = %+v, want none", cands)
+	}
+	if len(skips) != 1 || skips[0].Reason != "attempt cap 2/2" {
+		t.Errorf("skips = %+v, want one with attempt cap 2/2", skips)
 	}
 }

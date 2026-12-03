@@ -260,7 +260,10 @@ func sortBySince(cards []InboxCard) {
 // withCommentErrs adds one entry per failed comment fetch of an inbox
 // candidate, keyed like the board's source errors. The collector also reads
 // dispatch-eligible issues' threads; the inbox has no card for those, so
-// listing them would be an error row pointing at nothing.
+// listing them would be an error row pointing at nothing. Such a thread is
+// read for the attempt cap alone: while the cap is on, the failure shows as
+// the preview's `comments unreadable`, and with the cap off (max_attempts 0)
+// it feeds no decision at all — so there is nothing to report either.
 func withCommentErrs(errs map[string]string, rd RepoData) map[string]string {
 	for number, msg := range rd.CommentErrs {
 		if !hasInboxCandidateNumber(rd, number) {

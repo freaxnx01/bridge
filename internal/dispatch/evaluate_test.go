@@ -219,7 +219,13 @@ func TestEvaluate_GateNoneInAScheduleGap_StillDecidesEveryCandidate(t *testing.T
 }
 
 func attemptReport(turns string) forge.Comment {
-	return forge.Comment{Author: "github-actions[bot]",
+	return attemptReportBy(DefaultPipelineBot, turns)
+}
+
+// attemptReportBy is a run report posted by author — the shape of a fleet whose
+// pipeline runs under its own App rather than as the Actions bot.
+func attemptReportBy(author, turns string) forge.Comment {
+	return forge.Comment{Author: author,
 		Body: "## ai-implement run\n\n**Turns:** " + turns + " · **Cost:** $1.20"}
 }
 
@@ -246,6 +252,24 @@ func TestEvaluate_FreshIssueAtAttemptCap_SkippedWithoutSpendingSlot(t *testing.T
 	// per_repo is 1: #2 dispatches only if the capped #1 took no slot.
 	if d := decisionFor(t, tick, 2); !d.Dispatch {
 		t.Errorf("#2 = %+v, want dispatch", d)
+	}
+}
+
+// The tick counts the attempts of the identities the fleet configured, not of
+// the Actions bot alone: a pipeline posting under its own App would otherwise
+// never reach the cap, and every tick would spend a slot on a parked run.
+func TestEvaluate_FreshIssueAtCapOfConfiguredBot_Skipped(t *testing.T) {
+	repos := evalRepo()
+	repos[0].Comments = map[int][]forge.Comment{
+		1: {attemptReportBy("x[bot]", "30"), attemptReportBy("x[bot]", "12")},
+	}
+	cfg := nightOnlyConfig()
+	cfg.PipelineBots = []string{"x[bot]"}
+
+	tick := Evaluate(TickInput{Repos: repos, Config: cfg, Now: tickAt(22, 0), Mode: GateNone})
+
+	if d := decisionFor(t, tick, 1); d.Dispatch || d.Reason != "attempt cap 2/2" {
+		t.Errorf("#1 = %+v, want skip with attempt cap 2/2", d)
 	}
 }
 
