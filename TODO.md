@@ -36,7 +36,7 @@ two post-review design amendments).
       outright. That may be correct (the operator *is* using the window) or may
       mean the reserve should be a share of a larger budget. Needs the `/usage`
       comparison above before changing a number.
-- [x] **Install the dispatch timer** — done 2026-11-11 on srvdmsk8s01, in
+- [x] **Install the dispatch timer** — done 2026-11-11 on buildhost01, in
       **dry-run mode**: units in `~/.config/systemd/user/`, token in
       `~/.config/bridge/dispatch.env`, and a drop-in
       `bridge-dispatch.service.d/dry-run.conf` overriding `ExecStart` to
@@ -189,7 +189,7 @@ session summaries, auto-labeling, WebUI panels — see issue tracker for these).
 - [ ] How to call `/usage` + `/clear`, or other slash cmds from the chat so they are executed in the CC CLI session?
 
 ## Inbox
-- [ ] Local golangci-lint on srvdmsk8s01 is built with go1.25 but go.mod targets go 1.26.11, so `golangci-lint run` fails ("Go language version (go1.25) used to build golangci-lint is lower than the targeted Go version"). Rebuild/upgrade golangci-lint with go ≥1.26 (seen 2026-11-11 while enriching #366).
+- [ ] Local golangci-lint on buildhost01 is built with go1.25 but go.mod targets go 1.26.11, so `golangci-lint run` fails ("Go language version (go1.25) used to build golangci-lint is lower than the targeted Go version"). Rebuild/upgrade golangci-lint with go ≥1.26 (seen 2026-11-11 while enriching #366).
 - [x] Create a `backlog` milestone in bridge (`/milestone new backlog`) — bridge has none, so ADR-010's "every open issue has a milestone" can't be met; then assign #405 to it (2026-11-25).
 - [x] Run `/enrich 382` (merge from cockpit) — still `needs-enrichment`, so dispatch skips it; most direct lever against the review bottleneck (2026-11-25).
 - [x] Run `/enrich 383` (diff in the merge card) — same reason as #382 (2026-11-25).

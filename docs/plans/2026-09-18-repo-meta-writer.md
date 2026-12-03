@@ -579,4 +579,4 @@ Expect the `bridge` entry to carry a non-empty `description`, a `default_branch`
 bridge nextgen<TAB>
 ```
 
-Expect it to complete to `ArchiveRestApiNextGen` via the description/topic match (`README.md:202`), which is the user-visible point of the cache.
+Expect it to complete to `ArchiveServiceNextGen` via the description/topic match (`README.md:202`), which is the user-visible point of the cache.

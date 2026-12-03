@@ -23,7 +23,7 @@ Forge: (●All) (GitHub 14) (ADO 10)      Repos: [ All repos ▾ ]
 
 ```text
 Forge: (All) (●GitHub 14) (ADO 10)
-Owner: (All) (●freaxnx01 9) (anim-bossinfo-ch 5)
+Owner: (All) (●freaxnx01 9) (contoso-ch 5)
                                         Repos: [ 2 repos ▾ ]  ✕ clear
 ```
 
@@ -50,8 +50,8 @@ Owner: (All) (●freaxnx01 9) (anim-bossinfo-ch 5)
   │   freaxnx01             ☐ all   │
   │     ☑ bridge              4     │
   │     ☑ agent-workflow      2     │
-  │   anim-bossinfo-ch      ☐ all   │
-  │     ☐ ArchiveRestApiNextGen     │
+  │   contoso-ch      ☐ all   │
+  │     ☐ ArchiveServiceNextGen     │
   │ ADO                             │
   │   personal              ☐ all   │
   │     ☐ agent-workflow-sandbox    │

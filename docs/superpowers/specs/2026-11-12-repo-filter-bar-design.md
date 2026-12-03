@@ -17,7 +17,7 @@ on every tab, and keep that selection across reloads and in links.
   grouped by forge (wireframe: [`wireframe.md`](../../design/repo-filter/wireframe.md)).
 - **Owner level (amended 2026-11-12):** once a forge chip is active, a second
   chip group shows that forge's owners (GitHub accounts such as `freaxnx01` vs
-  `anim-bossinfo-ch`, ADO projects), single-select with `All` first. The
+  `contoso-ch`, ADO projects), single-select with `All` first. The
   dropdown groups forge → owner, with an "all" toggle per owner. An owner
   filter also covers repos discovered later, which a repo selection would not.
 - **Scope:** global. One selection filters Inbox, Pipeline and every later tab;

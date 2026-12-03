@@ -18,7 +18,7 @@ func setupFakeRepos(t *testing.T) string {
 		"github/otheruser/public/lib",
 		"gitlab/freaxnx01/some-gl-repo",
 		"git-forgejo/forgejo-repo",
-		"ado/DMS cross-customer projects/finnova-archiverestapi",
+		"ado/Shared projects/northwind-archiveservice",
 		"ado/_archive/old-repo", // project starting with _ must be skipped
 	}
 	// Non-repo directories that sit under a forge/owner folder but are not git
@@ -74,7 +74,7 @@ func TestDiscoverRepos(t *testing.T) {
 		{"lib", "github", "otheruser", "public"},
 		{"secret-thing", "github", "freaxnx01", "private"},
 		{"bridge", "github", "freaxnx01", "public"},
-		{"finnova-archiverestapi", "ado", "DMS cross-customer projects", ""},
+		{"northwind-archiveservice", "ado", "Shared projects", ""},
 	}
 	sort.Slice(want, func(i, j int) bool { return want[i].name < want[j].name })
 	sort.Slice(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })

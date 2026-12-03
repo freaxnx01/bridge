@@ -55,12 +55,12 @@ func TestResolve(t *testing.T) {
 	// matches a meta key for the rows that exercise meta fallback.
 	repos := []core.Repo{
 		{Name: "bridge", Path: "github/freaxnx01/public/bridge"},
-		{Name: "ArchiveRestApiNextGen", Path: "github/freaxnx01/public/ArchiveRestApiNextGen"},
-		{Name: "BI-ArchiveUploader", Path: "github/freaxnx01/public/BI-ArchiveUploader"},
+		{Name: "ArchiveServiceNextGen", Path: "github/freaxnx01/public/ArchiveServiceNextGen"},
+		{Name: "EX-ArchiveUploader", Path: "github/freaxnx01/public/EX-ArchiveUploader"},
 		{Name: "config", Path: "github/freaxnx01/public/config"},
 	}
 	meta := map[string]core.RepoMeta{
-		"github/freaxnx01/public/ArchiveRestApiNextGen": {
+		"github/freaxnx01/public/ArchiveServiceNextGen": {
 			Description: "next-gen archive REST API",
 			Topics:      []string{"archive", "rest", "next-gen"},
 		},
@@ -75,12 +75,12 @@ func TestResolve(t *testing.T) {
 		prefix string
 		want   []string
 	}{
-		{"empty prefix returns all sorted", "", []string{"ArchiveRestApiNextGen", "BI-ArchiveUploader", "bridge", "config"}},
+		{"empty prefix returns all sorted", "", []string{"ArchiveServiceNextGen", "EX-ArchiveUploader", "bridge", "config"}},
 		{"prefix match wins over substring", "br", []string{"bridge"}},
 		{"prefix match is case-insensitive", "BR", []string{"bridge"}},
-		{"substring match when no prefix", "archive", []string{"ArchiveRestApiNextGen", "BI-ArchiveUploader"}},
-		{"substring match is case-insensitive", "ARCHIVE", []string{"ArchiveRestApiNextGen", "BI-ArchiveUploader"}},
-		{"meta fallback by topic", "nextgen", []string{"ArchiveRestApiNextGen"}},
+		{"substring match when no prefix", "archive", []string{"ArchiveServiceNextGen", "EX-ArchiveUploader"}},
+		{"substring match is case-insensitive", "ARCHIVE", []string{"ArchiveServiceNextGen", "EX-ArchiveUploader"}},
+		{"meta fallback by topic", "nextgen", []string{"ArchiveServiceNextGen"}},
 		{"meta fallback by description", "picker", []string{"bridge"}},
 		{"no match anywhere", "zzz", nil},
 	}
@@ -591,7 +591,7 @@ Append to `shims/bridge-shim.bats`:
     # walks BRIDGE_REPOS_ROOT directly, so no cache priming is needed.
     repos=$(mktemp -d)
     mkdir -p "$repos/github/freaxnx01/public/bridge"
-    mkdir -p "$repos/github/freaxnx01/public/ArchiveRestApiNextGen"
+    mkdir -p "$repos/github/freaxnx01/public/ArchiveServiceNextGen"
     cache=$(mktemp -d)
 
     run env BRIDGE_REPOS_ROOT="$repos" XDG_CACHE_HOME="$cache" \
@@ -599,7 +599,7 @@ Append to `shims/bridge-shim.bats`:
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"bridge"* ]]
-    [[ "$output" != *"ArchiveRestApiNextGen"* ]] # prefix stage, not substring
+    [[ "$output" != *"ArchiveServiceNextGen"* ]] # prefix stage, not substring
 
     rm -rf "$repos" "$cache"
 }
@@ -779,7 +779,7 @@ because **nothing in the Go binary writes `repo-meta.json`** — the
 writer lived in the deleted bash code (Phase 4, #35).
 
 Result: `bridge open nextgen<tab>` will not resolve to
-`ArchiveRestApiNextGen` until this issue lands, even though the
+`ArchiveServiceNextGen` until this issue lands, even though the
 completion code expects it to.
 
 ## Scope
@@ -799,7 +799,7 @@ completion code expects it to.
 - [ ] Running the writer populates `repo-meta.json` with description +
       topics for every local repo whose remote can be fetched.
 - [ ] `bridge open nextgen<tab>` resolves to
-      `ArchiveRestApiNextGen` (or equivalent) after the writer runs.
+      `ArchiveServiceNextGen` (or equivalent) after the writer runs.
 - [ ] Cache TTL / refresh semantics documented (mirror `remote.list`?
       see `loadOrFetchRemote` in `cmd/bridge/list.go:96-150`).
 - [ ] Unit tests for the writer with an `httptest.Server` stand-in

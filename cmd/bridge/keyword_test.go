@@ -11,7 +11,7 @@ func TestFindReposByKeywordNameTakesPrecedence(t *testing.T) {
 	// like "nextgne" must NOT silently land on a meta-tagged repo just
 	// because the basename match is empty when both can be present.
 	repos := []core.Repo{
-		{Name: "ArchiveRestApiNextGen", Topics: []string{"rest", "api"}},
+		{Name: "ArchiveServiceNextGen", Topics: []string{"rest", "api"}},
 		{Name: "mgrabber-nextgen", Topics: []string{"crawler"}},
 		{Name: "unrelated", Desc: "talks about nextgen tooling"},
 	}
@@ -29,13 +29,13 @@ func TestFindReposByKeywordNameTakesPrecedence(t *testing.T) {
 func TestFindReposByKeywordMetaFallback(t *testing.T) {
 	// Empty name match → fall back to Desc and Topics.
 	repos := []core.Repo{
-		{Name: "ArchiveRestApi", Topics: []string{"rest", "nextgen"}},
+		{Name: "ArchiveService", Topics: []string{"rest", "nextgen"}},
 		{Name: "Other", Desc: "next-gen pipeline"},
 		{Name: "noise", Desc: "unrelated"},
 	}
 	got := findReposByKeyword(repos, "nextgen")
-	if len(got) != 1 || got[0].Name != "ArchiveRestApi" {
-		t.Errorf("expected single match on ArchiveRestApi via topic, got %v", got)
+	if len(got) != 1 || got[0].Name != "ArchiveService" {
+		t.Errorf("expected single match on ArchiveService via topic, got %v", got)
 	}
 
 	got = findReposByKeyword(repos, "next-gen")

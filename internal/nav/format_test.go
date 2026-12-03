@@ -308,7 +308,7 @@ func TestParseDirtyStatus_UpstreamGrammar(t *testing.T) {
 
 func TestFilterRepos_MultiTerm(t *testing.T) {
 	rows := []repoRow{
-		{label: "ado/ASSL Customer standard package/archiverestapi"},
+		{label: "ado/Fabrikam Sample project/archiveservice"},
 		{label: "github/public/bridge"},
 		{label: "github/private/archive-tool"},
 		{label: "forgejo/notes"},
@@ -319,13 +319,13 @@ func TestFilterRepos_MultiTerm(t *testing.T) {
 		want  []string // wanted labels, in order
 	}{
 		{"empty returns all", "", []string{
-			"ado/ASSL Customer standard package/archiverestapi",
+			"ado/Fabrikam Sample project/archiveservice",
 			"github/public/bridge",
 			"github/private/archive-tool",
 			"forgejo/notes",
 		}},
 		{"whitespace only returns all", "   ", []string{
-			"ado/ASSL Customer standard package/archiverestapi",
+			"ado/Fabrikam Sample project/archiveservice",
 			"github/public/bridge",
 			"github/private/archive-tool",
 			"forgejo/notes",
@@ -333,15 +333,15 @@ func TestFilterRepos_MultiTerm(t *testing.T) {
 		{"single term substring", "bridge", []string{"github/public/bridge"}},
 		{"single term no match", "zzz", nil},
 		// The headline issue case: two independent fragments, case-insensitive.
-		{"multi-term AND across path", "assl archive", []string{
-			"ado/ASSL Customer standard package/archiverestapi",
+		{"multi-term AND across path", "fabrikam archive", []string{
+			"ado/Fabrikam Sample project/archiveservice",
 		}},
-		{"order independent", "archive assl", []string{
-			"ado/ASSL Customer standard package/archiverestapi",
+		{"order independent", "archive fabrikam", []string{
+			"ado/Fabrikam Sample project/archiveservice",
 		}},
 		{"one term missing excludes row", "archive bridge", nil},
-		{"collapsed internal whitespace", "assl   archive", []string{
-			"ado/ASSL Customer standard package/archiverestapi",
+		{"collapsed internal whitespace", "fabrikam   archive", []string{
+			"ado/Fabrikam Sample project/archiveservice",
 		}},
 		{"term matches two rows narrowed by second", "archive tool", []string{
 			"github/private/archive-tool",
@@ -367,15 +367,15 @@ func TestFilterRepos_MultiTerm(t *testing.T) {
 }
 
 func TestMatchesAllTerms(t *testing.T) {
-	label := "ado/assl customer standard package/archiverestapi" // already lower-cased
+	label := "ado/fabrikam sample project/archiveservice" // already lower-cased
 	tests := []struct {
 		name  string
 		terms []string
 		want  bool
 	}{
-		{"all present", []string{"assl", "archive"}, true},
-		{"one missing", []string{"assl", "zzz"}, false},
-		{"single present", []string{"archiverestapi"}, true},
+		{"all present", []string{"fabrikam", "archive"}, true},
+		{"one missing", []string{"fabrikam", "zzz"}, false},
+		{"single present", []string{"archiveservice"}, true},
 		{"empty terms vacuously true", nil, true},
 	}
 	for _, tt := range tests {

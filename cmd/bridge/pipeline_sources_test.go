@@ -24,7 +24,7 @@ func TestCockpitSources_Issues_UnsupportedForge_ReportsSkip(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			r := core.Repo{Forge: c.forge, Owner: "bossDMS", Name: "x"}
+			r := core.Repo{Forge: c.forge, Owner: "contosoDMS", Name: "x"}
 			if _, err := src.Issues(context.Background(), r); !errors.Is(err, c.want) {
 				t.Fatalf("err = %v, want %v", err, c.want)
 			}
@@ -92,10 +92,10 @@ func TestCockpitSources_ResolvesPerOwner(t *testing.T) {
 		return nil
 	}
 	src := cockpitSources(resolve, nil)
-	if _, err := src.Issues(context.Background(), core.Repo{Forge: "github", Owner: "anim-bossinfo-ch", Name: "x"}); !errors.Is(err, errNoForgeClient) {
+	if _, err := src.Issues(context.Background(), core.Repo{Forge: "github", Owner: "contoso-ch", Name: "x"}); !errors.Is(err, errNoForgeClient) {
 		t.Fatalf("err = %v, want errNoForgeClient", err)
 	}
-	if len(owners) != 1 || owners[0] != "github:anim-bossinfo-ch" {
+	if len(owners) != 1 || owners[0] != "github:contoso-ch" {
 		t.Fatalf("resolver calls = %v", owners)
 	}
 }

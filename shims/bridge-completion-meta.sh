@@ -8,7 +8,7 @@
 # Why: cobra's emitted completion uses `compgen -W -- "$cur"`, which filters
 # suggestions case-sensitively against the typed prefix. Repos whose match
 # lives in repo-meta.json topics or description (e.g. typing `nextgen` to
-# find `ArchiveRestApiNextGen`) get dropped. This shim wraps cobra's
+# find `ArchiveServiceNextGen`) get dropped. This shim wraps cobra's
 # `__start_bridge` so when its primary completion comes back empty, we ask
 # the binary for meta hits and set COMPREPLY directly — bypassing compgen.
 

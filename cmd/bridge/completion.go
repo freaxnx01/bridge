@@ -50,7 +50,7 @@ func completeRepoName(cmd *cobra.Command, args []string, toComplete string) ([]s
 // `bridge __complete-meta <prefix>` when cobra's primary completion comes
 // back empty, then sets COMPREPLY directly — bypassing compgen's
 // case-sensitive prefix filter that would otherwise drop non-prefix-matching
-// meta hits like `nextgen` → `ArchiveRestApiNextGen`.
+// meta hits like `nextgen` → `ArchiveServiceNextGen`.
 //
 // Returns one repo name per line on stdout. Empty stdout = no meta hits.
 // Hidden from --help; this is plumbing, not user surface.
@@ -72,7 +72,7 @@ var completeMetaCmd = &cobra.Command{
 		// what cobra's primary completion kept (its `compgen -W -- "$cur"`
 		// post-filter is case-sensitive). Everything compgen drops belongs to
 		// this fallback: basename substring hits (e.g. `nextgen` →
-		// `ArchiveRestApiNextGen`), Desc/Topics matches, AND case-differing
+		// `ArchiveServiceNextGen`), Desc/Topics matches, AND case-differing
 		// prefix hits (e.g. `flowhub` → `FlowHub-CAS-AISE`), which are prefix
 		// matches case-insensitively but get dropped by compgen's case check.
 		needle := strings.ToLower(prefix)

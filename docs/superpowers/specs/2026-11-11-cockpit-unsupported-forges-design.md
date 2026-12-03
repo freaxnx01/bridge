@@ -8,10 +8,10 @@ without its reason and no noise buries the real reason
 ## Problem
 
 The Pipeline board shows a permanent red error line for every local Azure
-DevOps clone. On srvdmsk8s01 that is 10 lines:
+DevOps clone. On buildhost01 that is 10 lines:
 
 ```text
-errors: issues bossDMS/dgArchiveStamps — no forge client: ado owner bossDMS (since 12h ago)  dismiss
+errors: issues contosoDMS/dgArchiveStamps — no forge client: ado owner contosoDMS (since 12h ago)  dismiss
 ```
 
 Cause: `clientForMCP` (`cmd/bridge/mcp.go:367`) builds clients for `github` and
