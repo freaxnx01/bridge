@@ -142,7 +142,8 @@ func orderedCandidates(in TickInput) ([]Candidate, []Decision) {
 	if in.RetryOnly {
 		return ordered, nil
 	}
-	fresh, capped := ApplyAttemptCap(CollectCandidates(in.Repos), in.Repos, in.Config.Limits.MaxAttempts)
+	fresh, capped := ApplyAttemptCap(CollectCandidates(in.Repos), in.Repos,
+		in.Config.Limits.MaxAttempts, in.Config.PipelineBots)
 	AssignLanes(fresh, in.Config.Lanes, in.Gate)
 	return append(ordered, Order(fresh, in.Config.RepoPriority)...), capped
 }

@@ -13,11 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   already reached the cap is skipped with `attempt cap N/M` instead of being
   dispatched into a run `check-attempt-cap.sh` parks the same minute. Attempts
   are counted exactly as the pipeline counts them (`## ai-implement run` reports
-  by `github-actions[bot]`, minus non-starts), for both fresh and retry
+  by a trusted pipeline identity, minus non-starts), for both fresh and retry
   candidates; a fresh candidate whose thread cannot be read is skipped with
   `comments unreadable`. The cap is `limits.max_attempts` (default `2`, `0`
-  disables), overridden by `BRIDGE_DISPATCH_MAX_ATTEMPTS`. The cockpit's preview
-  reads the same threads, so its Ready badges match the tick. (#400)
+  disables), overridden by `BRIDGE_DISPATCH_MAX_ATTEMPTS`. For wired repos the
+  cockpit's preview reads the same threads, so its Ready badges match the tick;
+  an unwired GitHub repo is previewed without its threads, so its badge can
+  differ. (#400)
 - Cockpit **deep links**: every area has a URL — `#inbox`, `#pipeline`,
   `#dispatcher`, `#arch`, and `#inbox/<owner>/<repo>/<n>` for one issue's
   detail. The header entries are real links, Back/Forward work, and an unknown
@@ -89,6 +91,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `bridge dispatch`: the **attempt cap** counts the run reports of every login
+  in `BRIDGE_PIPELINE_BOTS` (unset means `github-actions[bot]` alone, unchanged
+  behaviour) instead of a hardcoded `github-actions[bot]`, for the tick, the
+  retry pass and the cockpit preview alike — a fleet whose pipeline posts under
+  its own App or a PAT would otherwise never see the cap fire. The run marker's
+  trust is unchanged. (#420)
+- Cockpit inbox: a retry whose prior attempts reached `limits.max_attempts` now
+  shows under **Parked** with reason `attempt cap N/M` instead of as a `retry`
+  card nothing will ever retry — the dispatcher refuses it before the pipeline
+  can park it. Derived from the thread the inbox already reads; bridge writes no
+  `parked` label, and a cap of `0` or an unreadable dispatch config leaves the
+  `retry` card as it was. (#420)
 - Cockpit opens on the Inbox instead of the Pipeline board. `forge.WorkflowRun` (MCP `list_runs`) gains `display_title`. (#368)
 - `bridge dispatch`: the retry decision follows the agent-workflow pipeline instead of bridge's own bookkeeping. `dispatch.NextAction` now reads the latest run's failure class, retry decision and attempt count from the pipeline's run marker (agent-workflow ADR-021, trusted only from `github-actions[bot]`) and maps them onto none / wait / retry / human with one documented table; a re-dispatch is only proposed for a transient or rate-limit run the pipeline's own attempt cap stopped, and anything unreadable asks a person instead. See `docs/dispatch.md` ("When a run fails"). (#367)
 
@@ -123,6 +137,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Cockpit inbox: a failed comment read no longer adds a `comments <repo>#<n>`
+  error row for an issue the inbox shows no card for. Those are the
+  dispatch-eligible issues whose threads the collector reads for the preview,
+  and their failures stay visible there as `comments unreadable` while the
+  attempt cap is on. With `limits.max_attempts: 0` such a thread feeds no
+  decision at all, so its read failure is now reported nowhere. (#420)
 - `bridge nav`: a footer status notice now clears on the next keypress and gives the
   key hints back, on the picker, dashboard, overview and agents screens — `esc` and
   selection moves included, and the key still performs its normal action. Previously

@@ -12,13 +12,9 @@ import (
 	"github.com/freaxnx01/bridge/internal/api"
 	"github.com/freaxnx01/bridge/internal/cockpit"
 	"github.com/freaxnx01/bridge/internal/core"
+	"github.com/freaxnx01/bridge/internal/dispatch"
 	"github.com/freaxnx01/bridge/internal/forge"
 )
-
-// defaultPipelineBot is the identity GitHub Actions posts as. A repo whose
-// pipeline runs under its own App (PIPELINE_APP_ID) posts re-reviews as that
-// App's bot instead, which is why the list is configurable.
-const defaultPipelineBot = "github-actions[bot]"
 
 // mergeMethod is the only method a cockpit merge ever uses. The pipeline's
 // history lives in the PR, not in its intermediate commits.
@@ -44,8 +40,9 @@ type mergeCards interface {
 }
 
 // pipelineBots parses BRIDGE_PIPELINE_BOTS: a comma-separated list of the
-// GitHub logins whose PRs and review comments the merge card trusts. An unset
-// or blank value means the Actions bot alone.
+// GitHub logins whose PRs and review comments the merge card trusts, and whose
+// run reports count towards the attempt cap. An unset or blank value means the
+// Actions bot alone.
 func pipelineBots(env string) []string {
 	var out []string
 	for _, b := range strings.Split(env, ",") {
@@ -54,7 +51,7 @@ func pipelineBots(env string) []string {
 		}
 	}
 	if len(out) == 0 {
-		return []string{defaultPipelineBot}
+		return []string{dispatch.DefaultPipelineBot}
 	}
 	return out
 }

@@ -54,13 +54,22 @@ and Azure DevOps have no run marker and never appear.
 |---|---|
 | `ActionHuman`, reason `parked` | **Parked**, a folded group |
 | `ActionHuman`, any other reason | **Cards**, kind `human` (●) |
+| `ActionRetry`, attempts at `limits.max_attempts` | **Parked**, reason `attempt cap N/M` |
 | `ActionRetry` | **Cards**, kind `retry` (↻) |
 | `ActionWait` | **Running & waiting**, one line each |
 | `ActionNone` + `ai:done` + merge evidence | **Cards**, kind `merge` (✓), see below |
 | `ActionNone` | not shown |
 
-The reasons are `Action.Reason` verbatim; the row-by-row mapping that produces
-them is in [`dispatch.md`](dispatch.md) ("When a run fails").
+The reasons are `Action.Reason` verbatim, with one exception: a retry whose
+prior attempts reached the dispatcher's `limits.max_attempts` shows under
+**Parked** with reason `attempt cap N/M`. The dispatcher refuses such a retry
+before the label swap, so the pipeline never runs and never applies the
+`parked` label — bridge derives the card from the thread it already read and
+writes nothing (see [`dispatch.md`](dispatch.md), "Attempt cap"). The cap is
+re-read from the dispatch config on every rebuild; a config load error, or a
+cap of `0`, leaves the issue as an ordinary `retry` card. The row-by-row
+mapping that produces the other reasons is in [`dispatch.md`](dispatch.md)
+("When a run fails").
 
 Cards sort by urgency group, oldest first within a group:
 
@@ -520,7 +529,11 @@ rejected for any other agent.
   that login here too — otherwise its re-review never counts and the card says
   `review on older commit`. Logins are matched case-insensitively, the way
   GitHub treats them. A verdict comment by anyone else is ignored, which
-  is what stops an approval anyone could post from enabling Merge.
+  is what stops an approval anyone could post from enabling Merge. The same
+  list decides which `## ai-implement run` reports count towards the
+  dispatcher's attempt cap — for the tick, the retry pass and the inbox's
+  parked cards alike (see [`dispatch.md`](dispatch.md), "Attempt cap"), so a
+  fleet that does not list its App bot never sees the cap fire.
 
 ## Known limits
 

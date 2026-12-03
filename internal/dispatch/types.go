@@ -65,6 +65,10 @@ type Config struct {
 	// the rung entirely, which is what keeps pre-existing configs unchanged.
 	RepoPriority []string `json:"repo_priority,omitempty"`
 	Lanes        []Lane   `json:"lanes,omitempty"`
+	// PipelineBots are the logins whose run reports count as attempts. It
+	// comes from BRIDGE_PIPELINE_BOTS, not from the config file, which is why
+	// it is not a JSON key; empty means DefaultPipelineBot alone.
+	PipelineBots []string `json:"-"`
 }
 
 // LaneLimits are a lane's overrides of the top-level limits. A zero field

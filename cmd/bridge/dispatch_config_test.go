@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,6 +38,22 @@ func TestApplyDispatchEnv_Invalid_Errors(t *testing.T) {
 			envOf(map[string]string{"BRIDGE_DISPATCH_MAX_ATTEMPTS": val}))
 		if err == nil || !strings.Contains(err.Error(), "BRIDGE_DISPATCH_MAX_ATTEMPTS") {
 			t.Errorf("%q: err = %v, want one naming the variable", val, err)
+		}
+	}
+}
+
+func TestApplyDispatchEnv_PipelineBots(t *testing.T) {
+	for _, tc := range []struct {
+		val  string
+		want []string
+	}{
+		{"a[bot], b[bot]", []string{"a[bot]", "b[bot]"}},
+		{"", []string{"github-actions[bot]"}},
+	} {
+		cfg, err := applyDispatchEnv(dispatch.DefaultConfig(),
+			envOf(map[string]string{"BRIDGE_PIPELINE_BOTS": tc.val}))
+		if err != nil || !slices.Equal(cfg.PipelineBots, tc.want) {
+			t.Errorf("%q: got (%v, %v), want (%v, nil)", tc.val, cfg.PipelineBots, err, tc.want)
 		}
 	}
 }

@@ -72,10 +72,15 @@ type Sources struct {
 	// It may be nil, which turns merge cards off rather than failing.
 	MergeEvidence func(ctx context.Context, r core.Repo, pr forge.PullRequest) (MergeEvidence, error)
 	// Bots are the trusted pipeline identities: a PR or a review comment by
-	// anyone else never counts towards a merge card.
-	Bots     []string
-	Sessions func(ctx context.Context) ([]agentview.Session, error)
-	Paused   func() bool
+	// anyone else never counts towards a merge card, and so does a run report
+	// towards the attempt cap.
+	Bots []string
+	// MaxAttempts reports the dispatcher's limits.max_attempts, re-read per
+	// rebuild because the operator edits it while serve runs. It may be nil,
+	// which turns the inbox's derived parking off rather than failing.
+	MaxAttempts func() int
+	Sessions    func(ctx context.Context) ([]agentview.Session, error)
+	Paused      func() bool
 	// Preview evaluates what the next acting dispatch tick would do with the
 	// repos given, read-only. It may be nil, which turns the board's verdict
 	// badges and gate strip off rather than failing.
@@ -793,8 +798,11 @@ func commentTargets(rd RepoData) map[int]bool {
 // fetchComments reads the comment thread of every inbox candidate and
 // dispatch-eligible issue, skipping an issue whose Updated has not moved since
 // the cached read. A failure is per issue and never fails the repo: the stale
-// thread stays and the error shows on the card, so a card cannot silently
-// disappear.
+// thread stays and the failure stays visible — an inbox candidate's as an
+// inbox error row, a dispatch-only issue's as the preview's `comments
+// unreadable` while the attempt cap is on — so neither a card nor a verdict
+// silently disappears. With the cap off that thread feeds no decision, so its
+// failure is reported nowhere (see withCommentErrs).
 func (c *Collector) fetchComments(ctx context.Context, r core.Repo, issues []forge.Issue, want map[int]bool) (map[int][]forge.Comment, map[int]string) {
 	out := map[int][]forge.Comment{}
 	var errs map[int]string
@@ -994,11 +1002,23 @@ func (c *Collector) rebuildLocked() (board, inbox bool) {
 	return board, c.rebuildInboxLocked()
 }
 
+// maxAttempts is the dispatcher's cap, or 0 when no source reports one — a
+// missing source must read as "cap off", never as "every retry is capped".
+func (c *Collector) maxAttempts() int {
+	if c.src.MaxAttempts == nil {
+		return 0
+	}
+	return c.src.MaxAttempts()
+}
+
 // rebuildInboxLocked recomputes the inbox and reports whether it changed. The
 // clock is read on every rebuild so a marker going stale (a retry that never
 // reported) surfaces on the next tick, with no new data needed.
 func (c *Collector) rebuildInboxLocked() bool {
-	ib := BuildInbox(InboxInput{Repos: slices.Clone(c.repos), Now: c.now()})
+	ib := BuildInbox(InboxInput{
+		Repos: slices.Clone(c.repos), Now: c.now(),
+		MaxAttempts: c.maxAttempts(), Bots: c.src.Bots,
+	})
 	raw, err := json.Marshal(ib)
 	changed := err != nil || !bytes.Equal(raw, c.inboxJSON)
 	c.inboxJSON = raw

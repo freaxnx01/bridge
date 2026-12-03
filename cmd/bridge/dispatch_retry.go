@@ -22,14 +22,15 @@ type retryReader interface {
 // a re-dispatch can fix, and the skip rows for the ones it looked at and left
 // alone. Non-GitHub repos are skipped silently: only GitHub Actions posts the
 // run marker the decision reads.
-func collectRetries(ctx context.Context, gh retryReader, repos []dispatch.RepoInput, now time.Time, maxAttempts int) ([]dispatch.Candidate, []dispatch.Decision) {
+func collectRetries(ctx context.Context, gh retryReader, repos []dispatch.RepoInput, now time.Time,
+	maxAttempts int, bots []string) ([]dispatch.Candidate, []dispatch.Decision) {
 	var cands []dispatch.Candidate
 	var skips []dispatch.Decision
 	for _, r := range repos {
 		if r.Forge != "github" {
 			continue
 		}
-		c, s := retriesForRepo(ctx, gh, r, now, maxAttempts)
+		c, s := retriesForRepo(ctx, gh, r, now, maxAttempts, bots)
 		cands = append(cands, c...)
 		skips = append(skips, s...)
 	}
@@ -38,7 +39,8 @@ func collectRetries(ctx context.Context, gh retryReader, repos []dispatch.RepoIn
 
 // retriesForRepo evaluates one repo's retry candidates. A repo with none costs
 // no API call at all — the label predicate decides that before any fetch.
-func retriesForRepo(ctx context.Context, gh retryReader, r dispatch.RepoInput, now time.Time, maxAttempts int) ([]dispatch.Candidate, []dispatch.Decision) {
+func retriesForRepo(ctx context.Context, gh retryReader, r dispatch.RepoInput, now time.Time,
+	maxAttempts int, bots []string) ([]dispatch.Candidate, []dispatch.Decision) {
 	var pending []forge.Issue
 	var skips []dispatch.Decision
 	for _, i := range r.Issues {
@@ -85,7 +87,7 @@ func retriesForRepo(ctx context.Context, gh retryReader, r dispatch.RepoInput, n
 			skips = append(skips, skipRetry(retryCandidate(r, i, ""), reason))
 			continue
 		}
-		if reason, capped := dispatch.AttemptCapReason(dispatch.AttemptCount(comments), maxAttempts); capped {
+		if reason, capped := dispatch.AttemptCapReason(dispatch.AttemptCount(comments, bots), maxAttempts); capped {
 			skips = append(skips, skipRetry(retryCandidate(r, i, ""), reason))
 			continue
 		}
@@ -113,12 +115,13 @@ func skipRetry(c dispatch.Candidate, reason string) dispatch.Decision {
 // collectRetriesForTick resolves the GitHub client the retry pass reads
 // through. Without one there is nothing to read, and passing a typed-nil
 // client as the interface would turn that into a nil dereference.
-func collectRetriesForTick(ctx context.Context, repos []dispatch.RepoInput, now time.Time, maxAttempts int) ([]dispatch.Candidate, []dispatch.Decision) {
+func collectRetriesForTick(ctx context.Context, repos []dispatch.RepoInput, now time.Time,
+	maxAttempts int, bots []string) ([]dispatch.Candidate, []dispatch.Decision) {
 	gh, ok := clientFor("github").(*forge.GithubClient)
 	if !ok || gh == nil {
 		return nil, nil
 	}
-	return collectRetries(ctx, gh, repos, now, maxAttempts)
+	return collectRetries(ctx, gh, repos, now, maxAttempts, bots)
 }
 
 // applyRetry re-dispatches one issue and reports whether the run has to be

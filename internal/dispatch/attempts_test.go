@@ -44,7 +44,7 @@ func TestAttemptCount_CountsRealPipelineReportsOnly(t *testing.T) {
 		bot("Re-dispatched by `bridge dispatch` (retry: x)."),
 		bot(report("44", "3.10") + "\n\n<!-- ai-run: {\"v\":1,\"counts\":true} -->"), // with marker
 	}
-	if got := AttemptCount(comments); got != 2 {
+	if got := AttemptCount(comments, nil); got != 2 {
 		t.Errorf("AttemptCount = %d, want 2", got)
 	}
 }
@@ -53,7 +53,7 @@ func TestAttemptCount_CountsRealPipelineReportsOnly(t *testing.T) {
 // count must not depend on it.
 func TestAttemptCount_ReportsWithoutMarker_Counted(t *testing.T) {
 	comments := []forge.Comment{bot(report("40 / cap 40", "4.02")), bot(report("17", "1.33"))}
-	if got := AttemptCount(comments); got != 2 {
+	if got := AttemptCount(comments, nil); got != 2 {
 		t.Errorf("AttemptCount = %d, want 2", got)
 	}
 }
@@ -75,7 +75,7 @@ func TestAttemptCount_HeadingNotAtBodyStart_NotCounted(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := AttemptCount([]forge.Comment{bot(c.body)}); got != c.want {
+			if got := AttemptCount([]forge.Comment{bot(c.body)}, nil); got != c.want {
 				t.Errorf("AttemptCount = %d, want %d", got, c.want)
 			}
 		})
@@ -83,8 +83,40 @@ func TestAttemptCount_HeadingNotAtBodyStart_NotCounted(t *testing.T) {
 }
 
 func TestAttemptCount_NoComments_Zero(t *testing.T) {
-	if got := AttemptCount(nil); got != 0 {
+	if got := AttemptCount(nil, nil); got != 0 {
 		t.Errorf("AttemptCount(nil) = %d", got)
+	}
+}
+
+// The cap trusts whatever identities the fleet's pipeline posts under, so a
+// report by a configured App bot counts — and only while it is configured.
+func TestAttemptCount_ConfiguredBot_Counted(t *testing.T) {
+	comments := []forge.Comment{{Author: "bridge-pipeline[bot]", Body: report("31", "2.40")}}
+	if got := AttemptCount(comments, []string{"bridge-pipeline[bot]"}); got != 1 {
+		t.Errorf("AttemptCount(configured) = %d, want 1", got)
+	}
+	if got := AttemptCount(comments, nil); got != 0 {
+		t.Errorf("AttemptCount(default) = %d, want 0", got)
+	}
+}
+
+// GitHub logins are case-insensitively unique, and the merge card matches the
+// same BRIDGE_PIPELINE_BOTS list by fold: one list must not silently work for
+// merge cards and not for the cap.
+func TestAttemptCount_BotLoginCase_Counted(t *testing.T) {
+	comments := []forge.Comment{{Author: "Bridge-Pipeline[Bot]", Body: report("31", "2.40")}}
+	if got := AttemptCount(comments, []string{"bridge-pipeline[bot]"}); got != 1 {
+		t.Errorf("AttemptCount(mixed case) = %d, want 1", got)
+	}
+}
+
+func TestAttemptCount_NilBots_DefaultsToActionsBot(t *testing.T) {
+	comments := []forge.Comment{bot(report("31", "2.40"))}
+	if got := AttemptCount(comments, nil); got != 1 {
+		t.Errorf("AttemptCount(nil bots) = %d, want 1", got)
+	}
+	if got := AttemptCount(comments, []string{"other[bot]"}); got != 0 {
+		t.Errorf("AttemptCount(other bot) = %d, want 0", got)
 	}
 }
 
