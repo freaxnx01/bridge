@@ -625,11 +625,29 @@ func (c *GithubClient) ListOpenIssuesInMilestone(ctx context.Context, owner, rep
 	return c.listOpenIssues(ctx, owner, repo, fmt.Sprintf("&milestone=%d", milestone))
 }
 
-// listOpenIssues lists open issues; extraQuery is appended to the query string.
+// githubIssuesPageSize is GitHub's maximum per_page for the issues endpoint.
+const githubIssuesPageSize = 100
+
+// maxIssuePages bounds the open-issue pagination: 50 pages is 5000 issues and
+// PRs, far past any repo bridge serves, and keeps a misbehaving server from
+// looping forever.
+const maxIssuePages = 50
+
+// listOpenIssues lists open issues, every page of them; extraQuery is appended
+// to the query string. GitHub returns newest first, so one page silently hid a
+// busy repo's oldest issues from dispatch.
 func (c *GithubClient) listOpenIssues(ctx context.Context, owner, repo, extraQuery string) ([]Issue, error) {
 	var raw []ghIssue
-	if err := c.get(ctx, "/repos/"+owner+"/"+repo+"/issues?state=open&per_page=100"+extraQuery, &raw); err != nil {
-		return nil, err
+	for page := 1; page <= maxIssuePages; page++ {
+		var batch []ghIssue
+		path := fmt.Sprintf("/repos/%s/%s/issues?state=open&per_page=%d&page=%d%s", owner, repo, githubIssuesPageSize, page, extraQuery)
+		if err := c.get(ctx, path, &batch); err != nil {
+			return nil, err
+		}
+		raw = append(raw, batch...)
+		if len(batch) < githubIssuesPageSize {
+			break
+		}
 	}
 	out := make([]Issue, 0, len(raw))
 	for _, i := range raw {

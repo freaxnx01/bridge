@@ -1414,3 +1414,58 @@ func TestGithubListOpenIssuesInMilestone_SendsNumberFilter(t *testing.T) {
 		t.Errorf("issues: %+v", is)
 	}
 }
+
+func TestGithubListIssues_PaginatesPastTheFirstPage(t *testing.T) {
+	// GitHub returns at most 100 per page, newest first. A repo with more open
+	// issues than that hid its oldest ones from dispatch.
+	var pages []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page := r.URL.Query().Get("page")
+		pages = append(pages, page)
+		if r.URL.Query().Get("per_page") != "100" {
+			t.Errorf("per_page: %s", r.URL.Query().Get("per_page"))
+		}
+		var items []string
+		switch page {
+		case "1":
+			for n := 300; n > 200; n-- {
+				items = append(items, fmt.Sprintf(`{"number":%d,"title":"t","html_url":"u"}`, n))
+			}
+		case "2":
+			items = append(items, `{"number":200,"title":"t","html_url":"u"}`,
+				`{"number":199,"title":"a PR","html_url":"u","pull_request":{"url":"x"}}`,
+				`{"number":147,"title":"oldest","html_url":"u"}`)
+		default:
+			t.Errorf("unexpected page %q", page)
+		}
+		w.Write([]byte("[" + strings.Join(items, ",") + "]"))
+	}))
+	defer srv.Close()
+
+	issues, err := NewGithubClient("token", srv.URL).ListOpenIssues(context.Background(), "o", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 102 {
+		t.Fatalf("got %d issues, want 102 (100 + 2, the PR skipped)", len(issues))
+	}
+	if issues[len(issues)-1].Number != 147 {
+		t.Errorf("last issue = #%d, want #147 from page 2", issues[len(issues)-1].Number)
+	}
+	if strings.Join(pages, ",") != "1,2" {
+		t.Errorf("pages requested = %v, want [1 2]: stop after a short page", pages)
+	}
+}
+
+func TestGithubListIssuesInMilestone_KeepsTheFilterOnEveryPage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("milestone") != "7" {
+			t.Errorf("page %s lost the milestone filter: %s", r.URL.Query().Get("page"), r.URL.RawQuery)
+		}
+		w.Write([]byte(`[{"number":1,"title":"t","html_url":"u"}]`))
+	}))
+	defer srv.Close()
+	if _, err := NewGithubClient("token", srv.URL).ListOpenIssuesInMilestone(context.Background(), "o", "r", 7); err != nil {
+		t.Fatal(err)
+	}
+}
