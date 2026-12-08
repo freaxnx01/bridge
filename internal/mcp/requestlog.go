@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -113,3 +114,28 @@ func requestLogMiddleware(next mcp.MethodHandler) mcp.MethodHandler {
 		return res, err
 	}
 }
+
+// statusRecorder captures the response status for the REST log line, and
+// whether a tool handler actually ran: a 400 from a tool's input validation and
+// a 400 from an undecodable body are the same status but not the same outcome.
+type statusRecorder struct {
+	http.ResponseWriter
+	status  int
+	invoked bool
+}
+
+func (s *statusRecorder) WriteHeader(code int) {
+	if s.status == 0 {
+		s.status = code
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusRecorder) Write(b []byte) (int, error) {
+	if s.status == 0 {
+		s.status = http.StatusOK
+	}
+	return s.ResponseWriter.Write(b)
+}
+
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }

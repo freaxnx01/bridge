@@ -1,11 +1,14 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -22,7 +25,46 @@ func RESTHandler(deps Deps) http.Handler {
 
 type restHandler struct{ deps Deps }
 
+// ServeHTTP times the dispatch below and writes the one request log line. The
+// MCP surface gets the same line from requestLogMiddleware.
 func (h *restHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	tool := strings.TrimPrefix(r.URL.Path, "/api/tools/")
+
+	// Buffer the body so forge/owner/repo can be read for the log line, then
+	// hand the handler an identical copy. The body itself is never logged.
+	var tgt target
+	if r.Method == http.MethodPost && r.Body != nil {
+		if body, err := io.ReadAll(r.Body); err == nil {
+			tgt = targetFromArgs(body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+	}
+
+	rec := &statusRecorder{ResponseWriter: w}
+	h.serve(rec, r)
+
+	status := rec.status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	outcome := outcomeOK
+	switch {
+	case status < 400:
+	case rec.invoked:
+		// A tool ran and failed: its error text can echo caller input, so only
+		// the status says what went wrong.
+		outcome = outcomeToolError
+	default:
+		// Refused before any tool ran: wrong method, unknown tool, write tool on
+		// a read-only server, undecodable body.
+		outcome = outcomeTransportError
+	}
+	requestRecord{transport: "rest", method: r.Method, tool: tool, target: tgt,
+		duration: time.Since(start), outcome: outcome, status: status}.log(r.Context())
+}
+
+func (h *restHandler) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		restError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -62,6 +104,12 @@ func restCall[In any, Out any](
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		restError(w, http.StatusBadRequest, "invalid JSON body")
 		return
+	}
+
+	// The body decoded, so a failure from here on is the tool's, not the
+	// transport's — which is what the log line's outcome turns on.
+	if recorder, ok := w.(*statusRecorder); ok {
+		recorder.invoked = true
 	}
 
 	_, out, err := handle(r.Context(), nil, in)

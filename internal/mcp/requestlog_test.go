@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -187,5 +190,93 @@ func TestRequestLog_MCP_OneCall_LogsExactlyOneLine(t *testing.T) {
 	}
 	if n := len(linesFor(got, "tools/call")); n != 1 {
 		t.Fatalf("want exactly 1 tools/call line, got %d", n)
+	}
+}
+
+func oneLine(t *testing.T, lines []map[string]any) map[string]any {
+	t.Helper()
+	if len(lines) != 1 {
+		t.Fatalf("want exactly 1 log line, got %d: %v", len(lines), lines)
+	}
+	return lines[0]
+}
+
+func TestRequestLog_REST_FailureModes_OutcomeAndLevel(t *testing.T) {
+	nilClient := Deps{ClientFor: func(string, string) ForgeReader { return nil }}
+	cases := []struct {
+		name      string
+		deps      Deps
+		tool      string
+		body      string
+		status    int
+		outcome   string
+		level     string
+		wantForge string
+	}{
+		{"handler error is tool_error", nilClient, "read_file",
+			`{"forge":"github","owner":"o","repo":"r","path":"p"}`, 500, "tool_error", "WARN", "github"},
+		{"invalid input is tool_error", nilClient, "search_code", `{"query":""}`, 400, "tool_error", "WARN", ""},
+		{"unknown tool is transport_error", nilClient, "nope", `{}`, 404, "transport_error", "ERROR", ""},
+		{"malformed JSON is transport_error", nilClient, "read_file", `{not json`, 400, "transport_error", "ERROR", ""},
+		{"read-only put_file is transport_error", Deps{ReadOnly: true}, "put_file", `{}`, 403, "transport_error", "ERROR", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			lines := captureLogs(t)
+			w := restRequest(t, tc.deps, tc.tool, tc.body)
+			if w.Code != tc.status {
+				t.Fatalf("status = %d, want %d (%s)", w.Code, tc.status, w.Body.String())
+			}
+			l := oneLine(t, lines())
+			if l["transport"] != "rest" || l["method"] != "POST" || l["tool"] != tc.tool ||
+				l["status"] != float64(tc.status) || l["outcome"] != tc.outcome || l["level"] != tc.level {
+				t.Errorf("line wrong: %v", l)
+			}
+			if tc.wantForge != "" && l["forge"] != tc.wantForge {
+				t.Errorf("forge = %v, want %s", l["forge"], tc.wantForge)
+			}
+		})
+	}
+}
+
+func TestRequestLog_REST_SuccessAndWrongMethod(t *testing.T) {
+	lines := captureLogs(t)
+	deps := depsWith(map[string]*fakeFull{"github": newFakeFull("github")},
+		[]Target{{Forge: "github", Owner: "o"}})
+	w := restRequest(t, deps, "search_code", `{"query":"q"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d (%s)", w.Code, w.Body.String())
+	}
+	l := oneLine(t, lines())
+	if l["outcome"] != "ok" || l["level"] != "INFO" || l["status"] != float64(200) {
+		t.Errorf("ok line: %v", l)
+	}
+
+	lines2 := captureLogs(t)
+	r := httptest.NewRequest(http.MethodGet, "/api/tools/read_file", nil)
+	RESTHandler(deps).ServeHTTP(httptest.NewRecorder(), r)
+	l = oneLine(t, lines2())
+	if l["method"] != "GET" || l["status"] != float64(405) || l["outcome"] != "transport_error" {
+		t.Errorf("405 line: %v", l)
+	}
+}
+
+func TestRequestLog_REST_Body_NeverLoggedAndStillReachesHandler(t *testing.T) {
+	lines := captureLogs(t)
+	deps := Deps{ClientFor: func(string, string) ForgeReader { return nil }}
+	w := restRequest(t, deps, "read_file",
+		`{"forge":"github","owner":"o","repo":"r","path":"SECRET-PATH-SENTINEL","token":"SECRET-TOKEN-SENTINEL"}`)
+	// The handler decoded the buffered body: the error names the forge.
+	if !strings.Contains(w.Body.String(), `forge \"github\" not configured`) {
+		t.Fatalf("handler did not see the body: %s", w.Body.String())
+	}
+	raw, err := json.Marshal(lines())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"SECRET-PATH-SENTINEL", "SECRET-TOKEN-SENTINEL"} {
+		if bytes.Contains(raw, []byte(s)) {
+			t.Fatalf("log output leaked %q: %s", s, raw)
+		}
 	}
 }
