@@ -74,6 +74,37 @@ func TestEvaluate_GateNextWindowAtAfternoon_EvaluatesAtEvening(t *testing.T) {
 	}
 }
 
+func TestEvaluate_HandWrittenPRClosingAnotherIssue_DoesNotBlockTheRepo(t *testing.T) {
+	repos := evalRepo()
+	repos[0].Issues = append(repos[0].Issues, forge.Issue{Number: 3, Body: "hand work"})
+	repos[0].PRs = []forge.PullRequest{{Number: 10, Body: "Closes #3", Author: "freaxnx01"}}
+
+	tick := Evaluate(TickInput{Repos: repos, Config: nightOnlyConfig(), Now: tickAt(22, 0), Mode: GateNow})
+
+	if tick.Gates.OpenByRepo["bridge"] != 0 || tick.Gates.GlobalOpen != 0 {
+		t.Errorf("gates count the hand PR: %+v", tick.Gates)
+	}
+	if !tick.Decisions[0].Dispatch {
+		t.Errorf("first decision: %+v", tick.Decisions[0])
+	}
+}
+
+func TestEvaluate_ConfiguredBotPR_HoldsTheRepoSlot(t *testing.T) {
+	repos := evalRepo()
+	repos[0].Issues = append(repos[0].Issues, forge.Issue{Number: 3, Body: "agent work"})
+	repos[0].PRs = []forge.PullRequest{{Number: 10, Body: "Closes #3", Author: "freaxnx01-pipeline[bot]"}}
+	cfg := nightOnlyConfig()
+	cfg.PipelineBots = []string{DefaultPipelineBot, "freaxnx01-pipeline[bot]"}
+
+	tick := Evaluate(TickInput{Repos: repos, Config: cfg, Now: tickAt(22, 0), Mode: GateNow})
+
+	for _, d := range tick.Decisions {
+		if d.Dispatch || !strings.Contains(d.Reason, "WIP") {
+			t.Errorf("#%d: %+v", d.Candidate.Issue.Number, d)
+		}
+	}
+}
+
 func TestEvaluate_GateNextWindowInsideWindow_EvaluatesAtNow(t *testing.T) {
 	now := tickAt(22, 0)
 

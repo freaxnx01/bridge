@@ -56,14 +56,14 @@ func TestCountOpenAgentPRs_AutonomousRepo_IsOutOfTheGlobalTotal(t *testing.T) {
 	repos := []RepoInput{
 		{Forge: "github", Owner: "freaxnx01", Name: "game-tschau-sepp",
 			Issues: []forge.Issue{{Number: 1}},
-			PRs:    []forge.PullRequest{{Body: "Closes #1"}}},
+			PRs:    []forge.PullRequest{{Body: "Closes #1", Author: DefaultPipelineBot}}},
 		{Forge: "github", Owner: "freaxnx01", Name: "bridge",
 			Issues: []forge.Issue{{Number: 9}},
-			PRs:    []forge.PullRequest{{Body: "Closes #9"}}},
+			PRs:    []forge.PullRequest{{Body: "Closes #9", Author: DefaultPipelineBot}}},
 	}
 	autonomous := func(repo string) bool { return repo == "game-tschau-sepp" }
 
-	byRepo, global := CountOpenAgentPRs(repos, autonomous)
+	byRepo, global := CountOpenAgentPRs(repos, nil, autonomous)
 
 	if global != 1 {
 		t.Errorf("only human-reviewed PRs spend review capacity: global=%d want 1", global)
@@ -72,6 +72,115 @@ func TestCountOpenAgentPRs_AutonomousRepo_IsOutOfTheGlobalTotal(t *testing.T) {
 	// PRs in one repo, which is true in either lane.
 	if byRepo["game-tschau-sepp"] != 1 {
 		t.Errorf("per-repo count: %+v", byRepo)
+	}
+}
+
+func notAutonomous(string) bool { return false }
+
+const appBot = "freaxnx01-pipeline[bot]"
+
+func TestCountOpenAgentPRs_HandWrittenClosingPR_DoesNotCount(t *testing.T) {
+	repos := []RepoInput{{Forge: "github", Owner: "freaxnx01", Name: "game-rhyflitzer",
+		Issues: []forge.Issue{{Number: 1493}, {Number: 1494}},
+		PRs: []forge.PullRequest{
+			{Number: 1495, Body: "Closes #1493", Author: "freaxnx01"},
+			{Number: 1496, Body: "Closes #1494", Author: "freaxnx01"},
+		}}}
+
+	byRepo, global := CountOpenAgentPRs(repos, nil, notAutonomous)
+
+	if byRepo["game-rhyflitzer"] != 0 || global != 0 {
+		t.Errorf("hand-written PRs hold a slot: byRepo=%v global=%d", byRepo, global)
+	}
+}
+
+func TestCountOpenAgentPRs_AppBotUnconfigured_DoesNotCount(t *testing.T) {
+	repos := []RepoInput{{Forge: "github", Owner: "o", Name: "r",
+		Issues: []forge.Issue{{Number: 1}},
+		PRs:    []forge.PullRequest{{Number: 5, Body: "Closes #1", Author: appBot}}}}
+
+	byRepo, _ := CountOpenAgentPRs(repos, nil, notAutonomous)
+
+	// Trust is never widened implicitly: an App counts only once configured.
+	if byRepo["r"] != 0 {
+		t.Errorf("unconfigured App counted: %v", byRepo)
+	}
+}
+
+func TestCountOpenAgentPRs_ConfiguredAppBot_CountsCaseInsensitively(t *testing.T) {
+	repos := []RepoInput{{Forge: "github", Owner: "o", Name: "r",
+		Issues: []forge.Issue{{Number: 1}, {Number: 2}},
+		PRs: []forge.PullRequest{
+			{Number: 5, Body: "Closes #1", Author: appBot},
+			{Number: 6, Body: "Fixes #2", Author: DefaultPipelineBot},
+		}}}
+
+	byRepo, global := CountOpenAgentPRs(repos,
+		[]string{"GitHub-Actions[bot]", "Freaxnx01-Pipeline[bot]"}, notAutonomous)
+
+	if byRepo["r"] != 2 || global != 2 {
+		t.Errorf("byRepo=%v global=%d, want 2/2", byRepo, global)
+	}
+}
+
+func TestCountOpenAgentPRs_RedPipelinePR_DoesNotHoldASlot(t *testing.T) {
+	repos := []RepoInput{{Forge: "github", Owner: "o", Name: "r",
+		Issues: []forge.Issue{{Number: 1}, {Number: 2}},
+		PRs: []forge.PullRequest{
+			{Number: 5, Body: "Closes #1", Author: DefaultPipelineBot},
+			{Number: 6, Body: "Closes #2", Author: DefaultPipelineBot},
+		},
+		RedPRs: map[int]bool{5: true}}}
+
+	byRepo, global := CountOpenAgentPRs(repos, nil, notAutonomous)
+
+	if byRepo["r"] != 1 || global != 1 {
+		t.Errorf("byRepo=%v global=%d, want 1/1", byRepo, global)
+	}
+}
+
+func TestAgentPRs_ReturnsTrustedPRsClosingAnOpenIssue(t *testing.T) {
+	r := RepoInput{
+		Issues: []forge.Issue{{Number: 1}, {Number: 2}},
+		PRs: []forge.PullRequest{
+			{Number: 5, Body: "Closes #1", Author: DefaultPipelineBot},
+			{Number: 6, Body: "Closes #2", Author: "freaxnx01"},
+			{Number: 7, Body: "no closing keyword", Author: DefaultPipelineBot},
+			{Number: 8, Body: "Closes #99", Author: DefaultPipelineBot}, // issue not open
+		}}
+
+	got := AgentPRs(r, nil)
+
+	if len(got) != 1 || got[0].Number != 5 {
+		t.Errorf("got %+v, want only #5", got)
+	}
+}
+
+func TestRequiredChecksRed_Table(t *testing.T) {
+	req := func(done bool, conclusion string) forge.RollupCheck {
+		return forge.RollupCheck{Name: "tests", Required: true, Completed: done, Conclusion: conclusion}
+	}
+	opt := func(done bool, conclusion string) forge.RollupCheck {
+		return forge.RollupCheck{Name: "browser", Completed: done, Conclusion: conclusion}
+	}
+	tests := []struct {
+		name   string
+		checks []forge.RollupCheck
+		want   bool
+	}{
+		{"no checks", nil, false},
+		{"required failed", []forge.RollupCheck{req(true, "failure")}, true},
+		{"required timed out", []forge.RollupCheck{req(true, "timed_out")}, true},
+		{"required cancelled", []forge.RollupCheck{req(true, "cancelled")}, true},
+		{"required passed, optional failed", []forge.RollupCheck{req(true, "success"), opt(true, "failure")}, false},
+		{"required still running", []forge.RollupCheck{req(false, "")}, false},
+		{"required skipped", []forge.RollupCheck{req(true, "skipped")}, false},
+		{"one required failed, another running", []forge.RollupCheck{req(true, "failure"), req(false, "")}, true},
+	}
+	for _, tc := range tests {
+		if got := RequiredChecksRed(tc.checks); got != tc.want {
+			t.Errorf("%s: got %v want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

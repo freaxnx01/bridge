@@ -259,7 +259,7 @@ func runTick(cmd *cobra.Command, rec *dispatch.JournalRecord) error {
 	}
 
 	ctx := context.Background()
-	repos, err := fetchRepoInputs(ctx)
+	repos, err := fetchRepoInputs(ctx, cfg.PipelineBots)
 	if err != nil {
 		return err
 	}
@@ -313,10 +313,10 @@ func runTick(cmd *cobra.Command, rec *dispatch.JournalRecord) error {
 }
 
 // fetchRepoInputs reads every discovered repo's issues, milestones and open
-// PRs. Mirror the error handling in cmd/bridge/issues.go: keep the first
+// PRs, plus which of the pipeline PRs (opened by one of bots) are red. Mirror the error handling in cmd/bridge/issues.go: keep the first
 // error, skip the failing repo, keep going — one unreachable repo must not
 // stop the whole tick.
-func fetchRepoInputs(ctx context.Context) ([]dispatch.RepoInput, error) {
+func fetchRepoInputs(ctx context.Context, bots []string) ([]dispatch.RepoInput, error) {
 	repos, err := discoverAllRoots()
 	if err != nil {
 		return nil, err
@@ -353,6 +353,7 @@ func fetchRepoInputs(ctx context.Context) ([]dispatch.RepoInput, error) {
 			}
 			continue
 		}
+		in.RedPRs = redPipelinePRs(ctx, gh, in, bots)
 		// A --retry-only tick returns before ApplyAttemptCap, so it never reads
 		// these threads — filling them would buy nothing and cost one GetIssue
 		// per eligible issue per tick. The retry pass reads its own.

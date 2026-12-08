@@ -69,8 +69,9 @@ func ClosesIssue(prBody string, issueNumber int) bool {
 	return false
 }
 
-// HasOpenPR reports whether any open PR closes this issue. Only closing PRs
-// count, so a hand-written PR never consumes a dispatch slot.
+// HasOpenPR reports whether any open PR closes this issue, whoever opened it:
+// an issue someone is already fixing by hand is not dispatched on top. Only
+// pipeline PRs hold a WIP slot, though (AgentPRs).
 func HasOpenPR(prs []forge.PullRequest, issueNumber int) bool {
 	for _, p := range prs {
 		if ClosesIssue(p.Body, issueNumber) {

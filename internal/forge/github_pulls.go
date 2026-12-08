@@ -208,3 +208,79 @@ func (c *GithubClient) ListWorkflowRuns(ctx context.Context, owner, repo, branch
 	}
 	return out, nil
 }
+
+// prCheckRollupQuery reads the head commit's status-check rollup with each
+// check's requiredness for this PR, so branch protection and rulesets are
+// both honoured without reading either.
+const prCheckRollupQuery = `query($owner:String!, $name:String!, $number:Int!){
+  repository(owner:$owner, name:$name){
+    pullRequest(number:$number){
+      commits(last:1){ nodes{ commit{ statusCheckRollup{ contexts(first:100){ nodes{
+        __typename
+        ... on CheckRun{ name status conclusion isRequired(pullRequestNumber:$number) }
+        ... on StatusContext{ context state isRequired(pullRequestNumber:$number) }
+      }}}}}}
+    }
+  }
+}`
+
+type ghRollupContext struct {
+	Typename   string `json:"__typename"`
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	Context    string `json:"context"`
+	State      string `json:"state"`
+	IsRequired bool   `json:"isRequired"`
+}
+
+// toRollupCheck normalizes a check run or a commit status. A status is still
+// going while PENDING or EXPECTED; any other state is its conclusion.
+func (c ghRollupContext) toRollupCheck() RollupCheck {
+	if c.Typename == "StatusContext" {
+		done := c.State != "PENDING" && c.State != "EXPECTED"
+		out := RollupCheck{Name: c.Context, Required: c.IsRequired, Completed: done}
+		if done {
+			out.Conclusion = strings.ToLower(c.State)
+		}
+		return out
+	}
+	return RollupCheck{Name: c.Name, Required: c.IsRequired,
+		Completed: c.Status == "COMPLETED", Conclusion: strings.ToLower(c.Conclusion)}
+}
+
+// PRCheckRollup returns the checks on a PR's head commit (first 100), each
+// marked with whether it is required for the PR. One GraphQL call.
+func (c *GithubClient) PRCheckRollup(ctx context.Context, owner, repo string, number int) ([]RollupCheck, error) {
+	var data struct {
+		Repository struct {
+			PullRequest struct {
+				Commits struct {
+					Nodes []struct {
+						Commit struct {
+							StatusCheckRollup *struct {
+								Contexts struct {
+									Nodes []ghRollupContext `json:"nodes"`
+								} `json:"contexts"`
+							} `json:"statusCheckRollup"`
+						} `json:"commit"`
+					} `json:"nodes"`
+				} `json:"commits"`
+			} `json:"pullRequest"`
+		} `json:"repository"`
+	}
+	vars := map[string]any{"owner": owner, "name": repo, "number": number}
+	if err := c.graphqlPost(ctx, prCheckRollupQuery, vars, &data); err != nil {
+		return nil, err
+	}
+	var out []RollupCheck
+	for _, n := range data.Repository.PullRequest.Commits.Nodes {
+		if n.Commit.StatusCheckRollup == nil {
+			continue
+		}
+		for _, ctxNode := range n.Commit.StatusCheckRollup.Contexts.Nodes {
+			out = append(out, ctxNode.toRollupCheck())
+		}
+	}
+	return out, nil
+}

@@ -157,6 +157,14 @@ func cockpitSources(resolve clientResolver, bots []string) cockpit.Sources {
 			return liveEvidence(ctx, resolve, bots, r, pr)
 		},
 		Bots: bots,
+		RedPRs: func(ctx context.Context, r core.Repo, issues []forge.Issue, prs []forge.PullRequest) map[int]bool {
+			gh, _ := githubOnly(resolve, r)
+			if gh == nil {
+				return nil
+			}
+			in := dispatch.RepoInput{Owner: r.Owner, Name: r.Name, Issues: issues, PRs: prs}
+			return redPipelinePRs(ctx, gh, in, bots)
+		},
 		// The inbox follows the same cap each preview tick does. A load error
 		// reports 0 — the preview already surfaces the error itself, and
 		// guessing a cap would park cards on a typo.
