@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // captureLogs swaps the default logger for a JSON buffer logger and returns a
@@ -82,5 +84,108 @@ func TestRequestRecordLog_EachOutcome_LevelsAndFields(t *testing.T) {
 	}
 	if got[2]["level"] != "ERROR" || got[2]["err"] != "context canceled" {
 		t.Errorf("transport_error line wrong: %v", got[2])
+	}
+}
+
+// callTool connects an in-memory client to NewServer(deps) and calls one tool.
+// A *protocol* error comes back as err; a tool error as res.IsError.
+func callTool(t *testing.T, deps Deps, name string, args map[string]any) (*mcp.CallToolResult, error) {
+	t.Helper()
+	ctx := context.Background()
+	ct, st := mcp.NewInMemoryTransports()
+	ss, err := NewServer(deps).Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "v0"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	return cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+}
+
+func linesFor(lines []map[string]any, method string) []map[string]any {
+	var out []map[string]any
+	for _, l := range lines {
+		if l["method"] == method {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func TestRequestLog_MCP_OkToolErrorAndTransportError(t *testing.T) {
+	lines := captureLogs(t)
+	deps := Deps{ClientFor: func(string, string) ForgeReader { return nil }}
+
+	// ok: list_git_forges makes no network call.
+	if _, err := callTool(t, deps, "list_git_forges", nil); err != nil {
+		t.Fatal(err)
+	}
+	// tool error: read_file on an unconfigured forge -> IsError result.
+	res, err := callTool(t, deps, "read_file", map[string]any{
+		"forge": "github", "owner": "o", "repo": "r", "path": "SECRET-PATH-SENTINEL"})
+	if err != nil || !res.IsError {
+		t.Fatalf("want tool error, got res=%v err=%v", res, err)
+	}
+	// transport error: unknown tool -> JSON-RPC error.
+	if _, err := callTool(t, deps, "no_such_tool", nil); err == nil {
+		t.Fatal("want protocol error for unknown tool")
+	}
+
+	calls := linesFor(lines(), "tools/call")
+	if len(calls) != 3 {
+		t.Fatalf("want 3 tools/call lines, got %d: %v", len(calls), calls)
+	}
+	byTool := map[string]map[string]any{}
+	for _, c := range calls {
+		name, _ := c["tool"].(string)
+		byTool[name] = c
+	}
+	if c := byTool["list_git_forges"]; c["outcome"] != "ok" || c["level"] != "INFO" || c["transport"] != "mcp" {
+		t.Errorf("ok line: %v", c)
+	}
+	if c := byTool["read_file"]; c["outcome"] != "tool_error" || c["level"] != "WARN" ||
+		c["forge"] != "github" || c["owner"] != "o" || c["repo"] != "r" {
+		t.Errorf("tool_error line: %v", c)
+	}
+	if c := byTool["no_such_tool"]; c["outcome"] != "transport_error" || c["level"] != "ERROR" || c["err"] == nil {
+		t.Errorf("transport_error line: %v", c)
+	}
+	if _, has := byTool["list_git_forges"]["duration_ms"]; !has {
+		t.Error("duration_ms missing")
+	}
+}
+
+func TestRequestLog_MCP_NonTargetArguments_NeverLogged(t *testing.T) {
+	lines := captureLogs(t)
+	deps := Deps{ClientFor: func(string, string) ForgeReader { return nil }}
+	_, _ = callTool(t, deps, "read_file", map[string]any{
+		"forge": "github", "owner": "o", "repo": "r", "path": "SECRET-PATH-SENTINEL", "token": "SECRET-TOKEN-SENTINEL"})
+	raw, err := json.Marshal(lines())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"SECRET-PATH-SENTINEL", "SECRET-TOKEN-SENTINEL"} {
+		if bytes.Contains(raw, []byte(s)) {
+			t.Fatalf("log output leaked %q: %s", s, raw)
+		}
+	}
+}
+
+func TestRequestLog_MCP_OneCall_LogsExactlyOneLine(t *testing.T) {
+	lines := captureLogs(t)
+	deps := Deps{ClientFor: func(string, string) ForgeReader { return nil }}
+	_, _ = callTool(t, deps, "list_git_forges", nil)
+	got := lines()
+	for _, l := range got {
+		if l["msg"] != "request" {
+			t.Errorf("unexpected non-request line: %v", l)
+		}
+	}
+	if n := len(linesFor(got, "tools/call")); n != 1 {
+		t.Fatalf("want exactly 1 tools/call line, got %d", n)
 	}
 }

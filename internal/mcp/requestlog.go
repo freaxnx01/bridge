@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Outcomes a request can end in. They select the log level: ok → Info,
@@ -79,4 +81,35 @@ func (r requestRecord) log(ctx context.Context) {
 		level = slog.LevelError
 	}
 	slog.LogAttrs(ctx, level, "request", attrs...)
+}
+
+// requestLogMiddleware logs one line per JSON-RPC request the server handles —
+// initialize, tools/list, tools/call, ping and notifications alike, so the
+// journal shows that a request arrived at all, not only what it did. It is
+// registered once in NewServer, which is how the static and OAuth handlers
+// (cmd/bridge/mcp.go) end up sharing it.
+func requestLogMiddleware(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		start := time.Now()
+		res, err := next(ctx, method, req)
+
+		rec := requestRecord{transport: "mcp", method: method, outcome: outcomeOK}
+		if params, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok && params != nil {
+			rec.tool = params.Name
+			rec.target = targetFromArgs(params.Arguments)
+		}
+		// The go-sdk turns a tool handler's returned error into IsError, so that —
+		// not err — is where a forge failure lands. Its text can echo caller
+		// input, so only the outcome is logged. A non-nil err is protocol-level
+		// (unknown tool, invalid params) and does carry its text.
+		if result, ok := res.(*mcp.CallToolResult); ok && result != nil && result.IsError {
+			rec.outcome = outcomeToolError
+		}
+		if err != nil {
+			rec.outcome, rec.err = outcomeTransportError, err
+		}
+		rec.duration = time.Since(start)
+		rec.log(ctx)
+		return res, err
+	}
 }
