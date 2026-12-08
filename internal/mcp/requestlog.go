@@ -11,7 +11,8 @@ import (
 )
 
 // Outcomes a request can end in. They select the log level: ok → Info,
-// tool_error → Warn, transport_error → Error.
+// tool_error → Warn, transport_error → Error, except for a 4xx refused before
+// any tool ran, which is a caller mistake and logs at Warn.
 const (
 	outcomeOK             = "ok"
 	outcomeToolError      = "tool_error"
@@ -50,8 +51,11 @@ type requestRecord struct {
 }
 
 // log emits the one line per request: Info for ok, Warn for tool_error, Error
-// for transport_error. Callers leave err nil for tool errors so their text
-// (which can echo caller input) is never logged.
+// for transport_error — but Warn when that transport_error is a 4xx, because a
+// wrong method, an unknown tool or an undecodable body is the caller's mistake
+// and journal-based alerting must not read a routine probe as a server fault.
+// Callers leave err nil for tool errors so their text (which can echo caller
+// input) is never logged.
 func (r requestRecord) log(ctx context.Context) {
 	attrs := []slog.Attr{slog.String("transport", r.transport), slog.String("method", r.method)}
 	if r.tool != "" {
@@ -75,10 +79,12 @@ func (r requestRecord) log(ctx context.Context) {
 	}
 
 	level := slog.LevelInfo
-	switch r.outcome {
-	case outcomeToolError:
+	switch {
+	case r.outcome == outcomeToolError:
 		level = slog.LevelWarn
-	case outcomeTransportError:
+	case r.outcome == outcomeTransportError && r.status >= 400 && r.status < 500:
+		level = slog.LevelWarn
+	case r.outcome == outcomeTransportError:
 		level = slog.LevelError
 	}
 	slog.LogAttrs(ctx, level, "request", attrs...)

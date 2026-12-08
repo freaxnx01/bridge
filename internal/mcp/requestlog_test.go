@@ -67,10 +67,14 @@ func TestRequestRecordLog_EachOutcome_LevelsAndFields(t *testing.T) {
 		duration: time.Millisecond, outcome: outcomeToolError}.log(context.Background())
 	requestRecord{transport: "mcp", method: "tools/call", duration: 0,
 		outcome: outcomeTransportError, err: context.Canceled}.log(context.Background())
+	requestRecord{transport: "rest", method: "POST", tool: "nope", status: 404,
+		duration: time.Millisecond, outcome: outcomeTransportError}.log(context.Background())
+	requestRecord{transport: "rest", method: "POST", tool: "read_file", status: 503,
+		duration: time.Millisecond, outcome: outcomeTransportError}.log(context.Background())
 
 	got := lines()
-	if len(got) != 3 {
-		t.Fatalf("want 3 lines, got %d", len(got))
+	if len(got) != 5 {
+		t.Fatalf("want 5 lines, got %d", len(got))
 	}
 	if got[0]["level"] != "INFO" || got[0]["msg"] != "request" || got[0]["duration_ms"] != float64(1500) ||
 		got[0]["tool"] != "get_issue" || got[0]["forge"] != "github" || got[0]["owner"] != "o" || got[0]["repo"] != "r" {
@@ -87,6 +91,13 @@ func TestRequestRecordLog_EachOutcome_LevelsAndFields(t *testing.T) {
 	}
 	if got[2]["level"] != "ERROR" || got[2]["err"] != "context canceled" {
 		t.Errorf("transport_error line wrong: %v", got[2])
+	}
+	// A refusal the caller caused is the caller's mistake, not a server fault.
+	if got[3]["level"] != "WARN" {
+		t.Errorf("4xx transport_error must be Warn: %v", got[3])
+	}
+	if got[4]["level"] != "ERROR" {
+		t.Errorf("5xx transport_error must be Error: %v", got[4])
 	}
 }
 
@@ -216,9 +227,9 @@ func TestRequestLog_REST_FailureModes_OutcomeAndLevel(t *testing.T) {
 		{"handler error is tool_error", nilClient, "read_file",
 			`{"forge":"github","owner":"o","repo":"r","path":"p"}`, 500, "tool_error", "WARN", "github"},
 		{"invalid input is tool_error", nilClient, "search_code", `{"query":""}`, 400, "tool_error", "WARN", ""},
-		{"unknown tool is transport_error", nilClient, "nope", `{}`, 404, "transport_error", "ERROR", ""},
-		{"malformed JSON is transport_error", nilClient, "read_file", `{not json`, 400, "transport_error", "ERROR", ""},
-		{"read-only put_file is transport_error", Deps{ReadOnly: true}, "put_file", `{}`, 403, "transport_error", "ERROR", ""},
+		{"unknown tool is transport_error at Warn", nilClient, "nope", `{}`, 404, "transport_error", "WARN", ""},
+		{"malformed JSON is transport_error at Warn", nilClient, "read_file", `{not json`, 400, "transport_error", "WARN", ""},
+		{"read-only put_file is transport_error at Warn", Deps{ReadOnly: true}, "put_file", `{}`, 403, "transport_error", "WARN", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

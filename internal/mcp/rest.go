@@ -25,6 +25,11 @@ func RESTHandler(deps Deps) http.Handler {
 
 type restHandler struct{ deps Deps }
 
+// maxToolBody bounds a tool request body. Generous enough for a put_file
+// document, small enough that buffering one for the log line below cannot be
+// turned into a memory cost by a caller sending an endless body.
+const maxToolBody = 1 << 20
+
 // ServeHTTP times the dispatch below and writes the one request log line. The
 // MCP surface gets the same line from requestLogMiddleware.
 func (h *restHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -35,6 +40,10 @@ func (h *restHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// hand the handler an identical copy. The body itself is never logged.
 	var tgt target
 	if r.Method == http.MethodPost && r.Body != nil {
+		// The cap stays on r.Body when the read fails, so a body past it errors
+		// again in restCall's decoder and lands as a 400 — the same answer the
+		// streaming decoder used to give, with nothing past the cap buffered.
+		r.Body = http.MaxBytesReader(w, r.Body, maxToolBody)
 		if body, err := io.ReadAll(r.Body); err == nil {
 			tgt = targetFromArgs(body)
 			r.Body = io.NopCloser(bytes.NewReader(body))
