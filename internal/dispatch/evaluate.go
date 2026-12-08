@@ -89,7 +89,7 @@ func Evaluate(in TickInput) Tick {
 	acting, outOfWindow := partitionFor(in.Mode, ordered, in.Config, at)
 
 	budget := NewBudgetState(in.Config.Budget, timing.RungOn, in.UsedUSD, in.UsedKnown)
-	openByRepo, globalOpen := CountOpenAgentPRs(in.Repos, func(repo string) bool {
+	openByRepo, globalOpen := CountOpenAgentPRs(in.Repos, in.Config.PipelineBots, func(repo string) bool {
 		lane, _ := ResolveLane(in.Config.Lanes, repo, in.Gate)
 		return lane.Autonomous
 	})

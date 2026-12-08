@@ -282,3 +282,46 @@ func TestListPRComments_ReadsIssueCommentThread(t *testing.T) {
 		t.Errorf("uri = %s", uri)
 	}
 }
+
+func TestGithubPRCheckRollup_NormalizesCheckRunsAndStatuses(t *testing.T) {
+	var uri string
+	srv := serveJSON(t, `{"data":{"repository":{"pullRequest":{"commits":{"nodes":[{"commit":{
+	  "statusCheckRollup":{"contexts":{"nodes":[
+	    {"__typename":"CheckRun","name":"tests","status":"COMPLETED","conclusion":"FAILURE","isRequired":true},
+	    {"__typename":"CheckRun","name":"browser (0)","status":"IN_PROGRESS","conclusion":null,"isRequired":false},
+	    {"__typename":"StatusContext","context":"ci/legacy","state":"ERROR","isRequired":true},
+	    {"__typename":"StatusContext","context":"ci/pending","state":"PENDING","isRequired":true}
+	  ]}}}}]}}}}}`, &uri)
+
+	got, err := NewGithubClient("tok", srv.URL).PRCheckRollup(context.Background(), "o", "r", 1506)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if uri != "/graphql" {
+		t.Errorf("uri: %s", uri)
+	}
+	want := []RollupCheck{
+		{Name: "tests", Required: true, Completed: true, Conclusion: "failure"},
+		{Name: "browser (0)"},
+		{Name: "ci/legacy", Required: true, Completed: true, Conclusion: "error"},
+		{Name: "ci/pending", Required: true},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("[%d] got %+v want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestGithubPRCheckRollup_NoRollup_ReturnsNone(t *testing.T) {
+	var uri string
+	srv := serveJSON(t, `{"data":{"repository":{"pullRequest":{"commits":{"nodes":[{"commit":{"statusCheckRollup":null}}]}}}}}`, &uri)
+
+	got, err := NewGithubClient("tok", srv.URL).PRCheckRollup(context.Background(), "o", "r", 1)
+	if err != nil || len(got) != 0 {
+		t.Errorf("got %+v, %v", got, err)
+	}
+}

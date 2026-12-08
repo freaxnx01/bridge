@@ -137,6 +137,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `bridge dispatch`: the global and per-repo WIP caps count only open PRs
+  opened by a trusted pipeline identity (`BRIDGE_PIPELINE_BOTS`). Hand-written
+  PRs that close an issue no longer block the autonomous lane at `repo at WIP`.
+  An agent PR whose required checks concluded red frees its slot too; it stays
+  open for review. The cockpit preview reads the same (#433).
+
 - Cockpit inbox: a failed comment read no longer adds a `comments <repo>#<n>`
   error row for an issue the inbox shows no card for. Those are the
   dispatch-eligible issues whose threads the collector reads for the preview,

@@ -272,6 +272,17 @@ type CheckRun struct {
 	App        string `json:"app,omitempty"`
 }
 
+// RollupCheck is one check on a PR's head commit as GitHub's status-check
+// rollup reports it: a check run or a legacy commit status, normalized.
+// Required says whether branch protection or a ruleset requires it for this
+// PR; Conclusion is lower-case and empty while the check is not Completed.
+type RollupCheck struct {
+	Name       string `json:"name"`
+	Required   bool   `json:"required"`
+	Completed  bool   `json:"completed"`
+	Conclusion string `json:"conclusion,omitempty"`
+}
+
 // CommitStatus is the latest legacy commit status for one context.
 type CommitStatus struct {
 	Context     string `json:"context"`

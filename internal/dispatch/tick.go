@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"strings"
 	"time"
 
 	"github.com/freaxnx01/bridge/internal/forge"
@@ -20,6 +21,10 @@ type RepoInput struct {
 	// counts from them; a missing entry counts as no prior attempt.
 	Comments    map[int][]forge.Comment
 	CommentErrs map[int]string
+	// RedPRs are the open pipeline PRs whose required checks concluded red,
+	// keyed by PR number. The caller reads them (one forge call per pipeline
+	// PR); a PR missing here, read or not, keeps its WIP slot.
+	RedPRs map[int]bool
 }
 
 // CollectCandidates filters each repo's issues to the eligible ones.
@@ -57,32 +62,82 @@ func MilestoneDue(ms []forge.Milestone, title string) time.Time {
 	return time.Time{}
 }
 
-// CountOpenAgentPRs counts open PRs that close one of the repo's own issues.
-// Only those are pipeline output, so a hand-written PR never consumes a slot.
+// AgentPRs returns the repo's open PRs that hold a WIP slot candidate: opened
+// by a trusted pipeline identity and closing one of the repo's open issues. A
+// hand-written PR is not pipeline output, so it never consumes a slot, even
+// when it closes an issue. An empty bots means DefaultPipelineBot alone, as
+// for the attempt cap; an App's bot counts only once it is configured.
+func AgentPRs(r RepoInput, bots []string) []forge.PullRequest {
+	trusted := bots
+	if len(trusted) == 0 {
+		trusted = []string{DefaultPipelineBot}
+	}
+	var out []forge.PullRequest
+	for _, pr := range r.PRs {
+		if trustedAuthor(trusted, pr.Author) && closesAnyIssue(pr, r.Issues) {
+			out = append(out, pr)
+		}
+	}
+	return out
+}
+
+func closesAnyIssue(pr forge.PullRequest, issues []forge.Issue) bool {
+	for _, i := range issues {
+		if ClosesIssue(pr.Body, i.Number) {
+			return true
+		}
+	}
+	return false
+}
+
+// CountOpenAgentPRs counts the open pipeline PRs (AgentPRs) per repo and in
+// total. A PR in r.RedPRs is left out: its required checks concluded red, so
+// it waits for a person and must not hold the lane up until morning.
 //
 // An autonomous lane's PRs are left out of the global total entirely: that cap
 // is the operator's review capacity, and nobody reviews them. They still count
 // per repo, where the bound is conflicting concurrent PRs rather than review.
-func CountOpenAgentPRs(repos []RepoInput, autonomous func(repo string) bool) (map[string]int, int) {
+func CountOpenAgentPRs(repos []RepoInput, bots []string, autonomous func(repo string) bool) (map[string]int, int) {
 	byRepo := make(map[string]int, len(repos))
 	total := 0
 	for _, r := range repos {
 		// Resolved once per repo: the answer cannot change within one repo, and
 		// ResolveLane walks every lane's globs.
 		skipGlobal := autonomous(r.Name)
-		for _, pr := range r.PRs {
-			for _, i := range r.Issues {
-				if ClosesIssue(pr.Body, i.Number) {
-					byRepo[r.Name]++
-					if !skipGlobal {
-						total++
-					}
-					break
-				}
+		for _, pr := range AgentPRs(r, bots) {
+			if r.RedPRs[pr.Number] {
+				continue
+			}
+			byRepo[r.Name]++
+			if !skipGlobal {
+				total++
 			}
 		}
 	}
 	return byRepo, total
+}
+
+// RequiredChecksRed reports whether any required check on a PR's head has
+// concluded without passing. A required check still running is not red, nor
+// is a failing optional one: only a verdict that blocks the merge frees the
+// PR's slot.
+func RequiredChecksRed(checks []forge.RollupCheck) bool {
+	for _, c := range checks {
+		if c.Required && c.Completed && !passingConclusion(c.Conclusion) {
+			return true
+		}
+	}
+	return false
+}
+
+// passingConclusion mirrors the merge card's passing set: a skipped or
+// neutral check never ran against the code, so it does not block a merge.
+func passingConclusion(c string) bool {
+	switch strings.ToLower(c) {
+	case "success", "neutral", "skipped":
+		return true
+	}
+	return false
 }
 
 // MergeInOrder puts the decision groups back into the order Order produced.

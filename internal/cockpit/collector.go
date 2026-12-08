@@ -75,6 +75,10 @@ type Sources struct {
 	// anyone else never counts towards a merge card, and so does a run report
 	// towards the attempt cap.
 	Bots []string
+	// RedPRs reports which of a repo's open pipeline PRs have required checks
+	// that concluded red, so the preview frees their WIP slots exactly as the
+	// tick does. It may be nil, which leaves every pipeline PR holding a slot.
+	RedPRs func(ctx context.Context, r core.Repo, issues []forge.Issue, prs []forge.PullRequest) map[int]bool
 	// MaxAttempts reports the dispatcher's limits.max_attempts, re-read per
 	// rebuild because the operator edits it while serve runs. It may be nil,
 	// which turns the inbox's derived parking off rather than failing.
@@ -399,7 +403,7 @@ func dispatchInputs(repos []RepoData) []dispatch.RepoInput {
 		out = append(out, dispatch.RepoInput{
 			Forge: rd.Forge, Owner: rd.Owner, Name: rd.Name,
 			Issues: rd.Issues, Milestones: rd.Milestones, PRs: rd.PRs,
-			Comments: rd.Comments, CommentErrs: rd.CommentErrs,
+			Comments: rd.Comments, CommentErrs: rd.CommentErrs, RedPRs: rd.RedPRs,
 		})
 	}
 	return out
@@ -643,6 +647,9 @@ func (c *Collector) fetchIssues(ctx context.Context, r core.Repo) repoResult {
 		if rd.Milestones, err = c.src.Milestones(ctx, r); err != nil {
 			return repoResult{err: fmt.Errorf("milestones: %w", err)}
 		}
+	}
+	if c.src.RedPRs != nil && len(rd.PRs) > 0 {
+		rd.RedPRs = c.src.RedPRs(ctx, r, issues, rd.PRs)
 	}
 	rd.Comments, rd.CommentErrs = c.fetchComments(ctx, r, issues, commentTargets(rd))
 	rd.Merge, rd.MergeErrs = c.fetchMergeEvidence(ctx, r, issues, rd.PRs)

@@ -1218,3 +1218,34 @@ func TestCollector_CollectIssues_ReadyIssueNotReady_NoCommentFetch(t *testing.T)
 		t.Errorf("detail calls for a needs-enrichment issue = %d, want 0", got)
 	}
 }
+
+// The preview has to see which pipeline PRs are red, or the board would show
+// a WIP skip the tick itself does not make.
+func TestCollector_PreviewReceivesRedPRs(t *testing.T) {
+	r := ghRepo("a")
+	w := newWorld(r)
+	w.wired[key(r)] = true
+	w.issues[key(r)] = []forge.Issue{gh(1)}
+	w.prs[key(r)] = []forge.PullRequest{{Number: 7, Body: "Closes #1", Author: "github-actions[bot]"}}
+	src := w.sources()
+	var gotPRs []forge.PullRequest
+	src.RedPRs = func(_ context.Context, _ core.Repo, _ []forge.Issue, prs []forge.PullRequest) map[int]bool {
+		gotPRs = prs
+		return map[int]bool{7: true}
+	}
+	var got []dispatch.RepoInput
+	src.Preview = func(_ context.Context, repos []dispatch.RepoInput) (dispatch.Tick, error) {
+		got = repos
+		return dispatch.Tick{}, nil
+	}
+	c := NewCollector(src, Intervals{}, time.Now, nil)
+
+	c.CollectIssues(context.Background())
+
+	if len(gotPRs) != 1 {
+		t.Errorf("RedPRs source got PRs %+v", gotPRs)
+	}
+	if len(got) != 1 || !got[0].RedPRs[7] {
+		t.Errorf("preview input = %+v", got)
+	}
+}

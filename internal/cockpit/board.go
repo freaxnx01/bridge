@@ -106,6 +106,9 @@ type RepoData struct {
 	CommentErrs              map[int]string
 	Merge                    map[int]MergeEvidence
 	MergeErrs                map[int]string
+	// RedPRs are the open pipeline PRs whose required checks concluded red;
+	// the dispatch preview leaves them out of the WIP count.
+	RedPRs map[int]bool
 }
 
 // Input is everything BuildBoard needs.
