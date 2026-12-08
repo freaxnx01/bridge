@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `bridge mcp serve` / `bridge serve`: **one log line per request** — method,
+  tool, forge/owner/repo, duration and outcome (`ok` Info, `tool_error` Warn,
+  `transport_error` Error) for every MCP JSON-RPC request in both auth modes and
+  for the REST `/api/tools/` surface, which adds the HTTP status. Until now the
+  journal held only the startup line, so a hanging call left no trace of whether
+  it ever reached the server. Arguments, bodies, tokens and tool-error text are
+  never logged — only `forge`/`owner`/`repo` are read out of a call's arguments.
+  Info lines need `-v`. (#327)
 - `bridge dispatch`: **attempt cap** — a candidate whose prior pipeline attempts
   already reached the cap is skipped with `attempt cap N/M` instead of being
   dispatched into a run `check-attempt-cap.sh` parks the same minute. Attempts

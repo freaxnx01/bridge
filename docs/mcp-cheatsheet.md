@@ -51,6 +51,16 @@ Every confirmed write (`confirm: true`) is appended to an audit log, success
 or error: `$BRIDGE_AUDIT_LOG_PATH`, else `$XDG_STATE_HOME/bridge/audit.jsonl`,
 else `~/.local/state/bridge/audit.jsonl`.
 
+### Request log
+
+Every MCP request and every REST `/api/tools/` request writes one `request` line
+when it completes: `method`, `tool`, `forge`/`owner`/`repo` (when the call names
+them), `duration_ms` and `outcome` — `ok` at Info, `tool_error` at Warn,
+`transport_error` at Error; REST adds `status`. Arguments, bodies, tokens and
+tool-error text are never logged. Info lines need `-v`
+(`bridge -v mcp serve`): without it only Error lines are written. Requests
+refused by bearer auth (401) are not logged — they never reach the server.
+
 ---
 
 ## Starting the server
