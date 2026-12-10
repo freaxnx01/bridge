@@ -51,6 +51,23 @@ Every confirmed write (`confirm: true`) is appended to an audit log, success
 or error: `$BRIDGE_AUDIT_LOG_PATH`, else `$XDG_STATE_HOME/bridge/audit.jsonl`,
 else `~/.local/state/bridge/audit.jsonl`.
 
+### Request log
+
+Every MCP request and every REST `/api/tools/` request writes one `request` line
+when it completes: `method`, `tool`, `forge`/`owner`/`repo` (when the call names
+them), `duration_ms` and `outcome` — `ok` at Info, `tool_error` at Warn,
+`transport_error` at Error, or at Warn when it is a 4xx the server refused
+before any tool ran (wrong method, unknown tool, write tool on a `--read-only`
+server, undecodable body), since that is a caller mistake and not a server
+fault; REST adds `status`. Arguments, bodies, tokens and tool-error text are
+never logged. The line is written **when the request finishes**, so a call still
+in flight has not logged yet.
+
+**The request log needs `-v`** (`bridge -v mcp serve`): without it the server
+logs nothing at all — not even `transport_error` — so an empty journal means the
+verbosity flag is missing, not that the request never arrived. Requests refused
+by bearer auth (401) are never logged — they don't reach the server.
+
 ---
 
 ## Starting the server

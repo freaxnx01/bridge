@@ -42,6 +42,23 @@ func TestRESTHandler_MalformedBody(t *testing.T) {
 	}
 }
 
+func TestRESTHandler_BodyPastCap_RejectedBeforeTheTool(t *testing.T) {
+	gh := newFakeFull("github")
+	gh.found = true
+	body := `{"forge":"github","owner":"o","repo":"r","path":"` +
+		strings.Repeat("p", maxToolBody) + `"}`
+
+	w := restRequest(t, depsWith(map[string]*fakeFull{"github": gh}, nil), "read_file", body)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("want 400, got %d (%s)", w.Code, w.Body.String())
+	}
+	// The cap refused it: the body never decoded, so the tool never ran.
+	if !strings.Contains(w.Body.String(), "invalid JSON body") {
+		t.Fatalf("want the undecodable-body error, got %s", w.Body.String())
+	}
+}
+
 func TestRESTHandler_ReadFile_ReturnsHandlerOutput(t *testing.T) {
 	gh := newFakeFull("github")
 	gh.file = []byte("hello")
