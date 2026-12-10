@@ -825,3 +825,23 @@ func TestAttach_DoneAgent_IsAliveAndItsPaneIsFocused(t *testing.T) {
 		t.Errorf("argv = %q, want %q", got, "agent focus w3:p8")
 	}
 }
+
+// A new pane on a host whose direnv chain calls a secrets manager can take ~4s
+// to reach its prompt; under load, more. The default budget must cover that
+// with margin, while no single wait grows past the cap.
+func TestStartBackoff_DefaultBudgetCoversSlowShellInit(t *testing.T) {
+	var total time.Duration
+	for attempt := 0; attempt < startAttempts-1; attempt++ {
+		d := startBackoff(defaultRetryDelay, attempt)
+		if d > maxRetryDelay {
+			t.Errorf("delay before attempt %d = %v, above the %v cap", attempt+2, d, maxRetryDelay)
+		}
+		total += d
+	}
+	if total < 10*time.Second {
+		t.Errorf("total wait before giving up = %v, want at least 10s", total)
+	}
+	if total > 20*time.Second {
+		t.Errorf("total wait before giving up = %v, want at most 20s", total)
+	}
+}
