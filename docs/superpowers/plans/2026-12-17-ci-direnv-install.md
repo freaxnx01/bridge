@@ -33,6 +33,8 @@
 
 **Files:** `.github/workflows/go.yml`
 
+- Modify: `.github/workflows/go.yml` (new step in `jobs.build.steps`)
+
 - [ ] **Step 1: Observe the skip (the "failing test")**
 
 On a machine without direnv (the agent runner is one; confirm with `command -v direnv || echo missing`), run:
