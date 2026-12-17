@@ -127,17 +127,34 @@ func (c *Client) inWorkspace(id string) bool {
 	return c.Workspace == "" || id == "" || id == c.Workspace
 }
 
-// startAttempts and defaultRetryDelay bound the wait for a freshly created
-// pane to reach its interactive prompt. `herdr agent start` requires a settled
-// shell, but a new pane is still running profile init — which on a host with
-// direnv hooks can take a moment. Five attempts with a doubling delay from
-// 250ms sleep 250+500+1000+2000 = 3.75s in total -- the delay after the final
-// attempt is skipped, so this is the real worst-case wait before giving up,
-// not 7.75s.
+// startAttempts, defaultRetryDelay and maxRetryDelay bound the wait for a
+// freshly created pane to reach its interactive prompt. `herdr agent start`
+// requires a settled shell, but a new pane is still running profile init --
+// and a direnv chain that fetches secrets (two `passbolt get` calls in
+// public/.envrc) measured 3.5-4s on a loaded host. The old 3.75s budget lost
+// that race, so the delay doubles from 250ms up to a 2s cap:
+// 250+500+1000+2000 + 6*2000 = 15.75s in total. The delay after the final
+// attempt is skipped, so this is the real worst-case wait before giving up.
 const (
-	startAttempts     = 5
+	startAttempts     = 11
 	defaultRetryDelay = 250 * time.Millisecond
+	maxRetryDelay     = 2 * time.Second
 )
+
+// startBackoff is the wait after the given zero-based failed attempt: base
+// doubled per attempt, capped at maxRetryDelay scaled by base (8x base), so
+// tests with a tiny base keep the same shape without waiting seconds.
+func startBackoff(base time.Duration, attempt int) time.Duration {
+	limit := maxRetryDelay * base / defaultRetryDelay
+	d := base
+	for i := 0; i < attempt && d < limit; i++ {
+		d *= 2
+	}
+	if d > limit {
+		d = limit
+	}
+	return d
+}
 
 // Launch opens a Herdr tab in dir running spec's agent, then focuses it.
 //
@@ -237,9 +254,9 @@ func (c *Client) startAgent(ctx context.Context, pane, slot string, spec agents.
 		args = append(args, "--")
 		args = append(args, spec.Args...)
 	}
-	delay := c.retryDelay
-	if delay <= 0 {
-		delay = defaultRetryDelay
+	base := c.retryDelay
+	if base <= 0 {
+		base = defaultRetryDelay
 	}
 	var lastErr error
 	for attempt := 0; attempt < startAttempts; attempt++ {
@@ -256,9 +273,8 @@ func (c *Client) startAgent(ctx context.Context, pane, slot string, spec agents.
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(delay):
+		case <-time.After(startBackoff(base, attempt)):
 		}
-		delay *= 2
 	}
 	return fmt.Errorf("herdr: pane never became available after %d attempts: %w", startAttempts, lastErr)
 }
