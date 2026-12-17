@@ -87,7 +87,7 @@ Claude `sessionId` for Claude panes, plus `pane_id`, `cwd`,
   one entry per pane hosting an agent (entries with empty `agent` skipped,
   as `Live` does), with `SessionID` (`agent_session.value`), `Agent`,
   `Status`, `CWD`, `PaneID`. And `(*Client).ReadPane(ctx, pane string, lines int) (string, error)`
-  wrapping `herdr pane read <pane> --source recent-unwrapped --lines <n>`.
+  wrapping `herdr pane read <pane> --source recent-unwrapped --lines <n>`, which prints plain terminal text rather than the JSON envelope the other subcommands use (probed 2026-12-17).
 - `cockpit` gets a neutral `HostedAgent` mirror type so it does not import
   `herdr`; serve adapts.
 
@@ -163,11 +163,15 @@ New guarded route `GET /api/inbox/session-link?session=<id>` →
 ### Web
 
 - `SessionCard.svelte`: repo short name (or cwd basename), session name,
-  `waitingFor`, issue ref link (`shortRef`) when `number > 0`, and **Open in
-  Claude**. On mount, when a token is stored, it calls
-  `getAuthed('/api/inbox/session-link?session=…')`; a URL renders the button
-  as a plain `<a target="_blank" rel="noopener">` (no popup blocker issue);
-  404/401 renders no button (with a muted "no Remote Control link" note on 404).
+  `waitingFor`, issue ref link (`shortRef`) when `number > 0`, and an
+  **Open in Claude** button. Nothing is fetched on mount (no token prompt
+  for merely viewing the inbox). On click: `ensureToken()` (as
+  `MergeCard.svelte` does), `authedGet('/api/inbox/session-link?session=…')`,
+  then `window.open(url, '_blank', 'noopener')`. The resolved URL also
+  replaces the button with a plain `<a target="_blank" rel="noopener">Open in
+  Claude ↗</a>`, which covers a browser that blocked the post-await popup.
+  A 404 replaces the button with a muted "no Remote Control link" note; any
+  other failure shows the error text and keeps the button.
 - `Inbox.svelte`: a **Waiting for you** section above the needs cards,
   hidden when empty, filtered by the repo filter (a card without a repo is
   hidden only when a filter is active). "Nothing needs you." shows only when
