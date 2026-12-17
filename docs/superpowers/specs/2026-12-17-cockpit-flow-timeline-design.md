@@ -109,7 +109,7 @@ Boundaries (first occurrence unless noted):
 | enrich | active | `enrichment-ongoing` labeled | its matching unlabeled |
 | waiting for dispatch | waiting | previous stage end (issue created if no enrichment) | first `ai-implement` labeled; also every gap between runs |
 | implement | active | each run: marker `Posted − DurationMs` | marker `Posted` |
-| gates | active | PR created | PR `ready_for_review` |
+| gates | active | end of the last run once the PR exists | PR `ready_for_review` (else `merged`) |
 | waiting for review | waiting | `ready_for_review` (human-merge path) | PR `merged` |
 | merge | active | `ready_for_review` on the auto-merge path (an `auto_merge_enabled` event on the PR), else PR `merged` | issue `closed` |
 
@@ -118,10 +118,15 @@ Rules:
 - **Linked PR** = the `pr` of the newest trusted run marker with `pr > 0`. No
   marker PR → no gates/review/merge stages; the issue's own `closed` ends the
   last stage.
-- **Implement** is one interval per run marker posted before the PR was created
-  (runs after that are review fix-ups and stay inside *gates*). A marker without
-  `duration_ms` (pre-field runs) spans from the previous boundary to `Posted`.
-  Gaps between runs are *waiting for dispatch*.
+- **Implement** is one interval per trusted run marker posted before the PR's
+  `ready_for_review` (or `merged`, or the end). The run that opens the PR posts
+  its marker *after* the PR exists, so runs are not cut at PR creation. A marker
+  without `duration_ms` (pre-field runs) spans from the previous boundary to
+  `Posted`. A gap before a run is *waiting for dispatch* while no PR exists yet,
+  and *gates* once it does; consecutive stages of the same name merge.
+- **No linked PR but runs exist:** the gap from the last run to the issue's
+  `closed` is *waiting for review* (a human closed it). No runs at all: the gap
+  is *waiting for dispatch*.
 - Stages are emitted in time order, clipped so they never overlap; a stage whose
   start event is missing is skipped, not zero-filled. A zero-width stage is
   dropped.
@@ -232,7 +237,7 @@ Exact CSS colours, the duration formatter's wording (reuse `freshness.js`
 - **A2** [high] Implement time uses the marker's `duration_ms`; the pipeline emits
   it (agent-workflow `scripts/post-run-report.sh:633`). Bridge parses it
   additively (`runrecord.go:46-49`).
-- **A3** [med] Gates = PR created → `ready_for_review`; the pipeline promotes the
+- **A3** [med] Gates = after the PR exists, the non-run time up to `ready_for_review`; the pipeline promotes the
   draft after review and envelope pass (agent-workflow `agent-implement.yml:2269-2281`,
   `:2718-2729`). Rejected: ending gates at the first green check run — needs one
   checks read per head SHA.
@@ -251,6 +256,10 @@ Exact CSS colours, the duration formatter's wording (reuse `freshness.js`
   `GET /api/flow`'s `issues` for #386's drill-down; no new page here.
 - **A9** [med] The linked PR is the newest trusted run marker's `pr`. Rejected:
   cross-reference parsing of `Closes #N` — untrusted and ambiguous.
+- **A12** [med] With runs but no linked PR, the time from the last run to the
+  close is *waiting for review*: a person closed it. Rejected: stretching the
+  last implement interval to the close, which would count human time as agent
+  time.
 - **A10** [high] Lookback 30 days, refresh hourly, cache in memory per
   `(repo, number, closed)` — the AC's own example and the collector's existing
   cache pattern (`collector.go:157`, `:848-898`).
