@@ -150,13 +150,27 @@ New guarded route `GET /api/inbox/session-link?session=<id>` →
   (no Origin check — same reasoning as the diff).
 - Refuses (`404 not on the inbox`) any id that is not a card in the current
   inbox, so it cannot be used to probe arbitrary sessions.
-- Resolution: if a Herdr agent with that session id is known, read its pane
-  via `ReadPane`; otherwise `tmux capture-pane -p -J -t <slot> -S -200` with
-  `slot = herdr.SlotIDForPath(cwd)` — the slot naming `bridge launch` uses.
-  The last match of the existing `rcURLPattern`
-  (`cmd/bridge/launch.go:65`) wins, as in `waitRCURL`.
+- Resolution, first hit wins, with `slot = herdr.SlotIDForPath(cwd)` (the
+  slot naming `bridge launch` uses):
+  1. **The URL `bridge launch --rc` recorded.** `waitRCURL`
+     (`cmd/bridge/launch.go:155`) already finds the link at launch, while it
+     is the newest thing in the pane. `bridge launch` now also writes it to
+     `<cacheRoot>/rc-urls/<slot>` (one line). A launch of that slot without
+     `--rc` that actually starts a session deletes the file, so a relaunch
+     never serves the previous session's link. The cockpit's own enrich and
+     dispatch sessions all launch with `--rc` (`cmd/bridge/pipeline.go:285-290`),
+     so this covers them.
+  2. **Pane scrape fallback**, for sessions started some other way: the
+     Herdr pane via `ReadPane` when a Herdr agent with that session id is
+     known (Herdr's `agent_session.value` equals the Claude `sessionId`,
+     probed 2026-12-17: all 7 Herdr-hosted Claude sessions matched), otherwise
+     `tmux capture-pane -p -J -t <slot> -S -200`. The last match of the shared
+     `rcURLPattern` wins, as in `waitRCURL`. Whether a long-running session's
+     link is still within the last 200 lines is unverified, so this is best
+     effort only.
 - No match → `404 no remote control link`. Found URLs are cached per
-  session id for the process lifetime (a session's link does not change).
+  session id for the process lifetime (a session's link does not change);
+  a miss is not cached.
 - The pattern moves to a shared spot both `launch.go` and serve use
   (`internal/launcher`), so there is one regex.
 
