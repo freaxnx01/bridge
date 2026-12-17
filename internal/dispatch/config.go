@@ -7,6 +7,11 @@ import (
 	"os"
 )
 
+// defaultContextThresholdTokens is where a turn starts counting as
+// context-heavy in the cockpit's usage view. 200k is the figure the one-off
+// analysis that motivated the view used.
+const defaultContextThresholdTokens = 200000
+
 func DefaultConfig() Config {
 	return Config{
 		Limits: Limits{
@@ -25,6 +30,9 @@ func DefaultConfig() Config {
 			DaytimeCap:      0.80,
 			MeanRunCostUSD:  2.0,
 		},
+		// No default reset weekday: the cockpit says so and falls back to a
+		// rolling week rather than guessing the operator's reset.
+		Usage: UsageView{ContextThresholdTokens: defaultContextThresholdTokens},
 	}
 }
 

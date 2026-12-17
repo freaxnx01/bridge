@@ -56,10 +56,30 @@ type Budget struct {
 	Pricing         map[string]usage.Rate `json:"pricing,omitempty"`
 }
 
+// UsageView configures the cockpit's weekly subscription-usage view and
+// nothing else. The dispatcher never reads it: no rung, no limit and no
+// schedule depends on any of these, so a wrong value here can only mislabel a
+// read-only page.
+type UsageView struct {
+	// WeeklyReset anchors the window, as "<weekday> <HH:MM> <IANA zone>", e.g.
+	// "Sun 18:00 Europe/Zurich". Empty or unparseable falls back to a rolling
+	// seven days, because a guessed weekday would silently misalign every figure.
+	WeeklyReset string `json:"weekly_reset,omitempty"`
+	// WeeklyBudgetUSD is the operator's own calibrated API-equivalent figure for
+	// a full week. Zero means no budget line and no warning: the real weekly
+	// limit is not published, and bridge must not invent one.
+	WeeklyBudgetUSD float64 `json:"weekly_budget_usd,omitempty"`
+	// ContextThresholdTokens is the context size above which a turn counts as
+	// heavy, context being input + cache read + cache write.
+	ContextThresholdTokens int `json:"context_threshold_tokens,omitempty"`
+}
+
 type Config struct {
 	Limits   Limits   `json:"limits"`
 	Schedule Schedule `json:"schedule"`
 	Budget   Budget   `json:"budget"`
+	// Usage configures the cockpit's usage view only — see UsageView.
+	Usage UsageView `json:"usage"`
 	// RepoPriority is an ordered list of repo-name patterns (path.Match glob
 	// syntax) driving the ordering ladder's first rung. Absent/empty skips
 	// the rung entirely, which is what keeps pre-existing configs unchanged.
