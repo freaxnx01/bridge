@@ -133,7 +133,7 @@ from `docs/cockpit.md` if #452 added it there.
 - **A3** [high] Dedup key is `(message.id, requestId)`, first row kept, rows with
   neither id kept as-is, exactly as in #452's spec. Evidence: 9,501 unique pairs
   for 18,296 rows, and 1,548 unique for 2,951 over the last 5 h.
-- **A4** [med] Keep `window_budget_usd` 12.0, `daytime_cap` 0.80 and
+- **A4** [confirmed] Keep `window_budget_usd` 12.0, `daytime_cap` 0.80 and
   `mean_run_cost_usd` 2.0 unchanged, and document the shift of the effective
   trip point instead (before $9.60 raw ≈ $4.8 real, after $9.60 real).
   Rejected: halving `window_budget_usd` to 6.0 to preserve the old behaviour.
@@ -141,6 +141,7 @@ from `docs/cockpit.md` if #452 added it there.
   `docs/dispatch.md:435`), and preserving a number that was already wrong would
   cement the over-blocking this issue reports. A human pins the real value
   against `/usage`.
+  Confirmed 2026-12-17 by the operator: "Keep 12.0, document shift".
 - **A5** [med] A new `Scanner` per `MeasureWindowUSD` call, no shared cache.
   Rejected: a package-level scanner. `cmd/bridge/dispatch.go:277`, `:573` and
   `cmd/bridge/pipeline.go:229` each run once per tick or request, so a cache has

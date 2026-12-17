@@ -99,12 +99,13 @@ Non-GitHub forges are skipped (ai-implement runs on GitHub Actions).
   same thing and nothing reads the old text (grep of `internal/` and `cmd/`
   finds it only there). `LastRedispatch` keys on the distinct `Re-dispatched by`
   prefix (`internal/dispatch/retry.go:12`).
-- **A2** [med] The marker comment is best-effort: a failure logs `slog.Warn` and
+- **A2** [confirmed] The marker comment is best-effort: a failure logs `slog.Warn` and
   the dispatch proceeds. Rejected: abort the issue's dispatch on failure, which
   would stall the lane for a statistic; #843's autopilot writer is best-effort for
   the same reason. This changes behaviour pinned by
   `TestRunDispatchBooksTheRunWhenTheCommentFails` (`cmd/bridge/dispatch_test.go:518`),
   which expects a comment failure to surface as an error; that test is rewritten.
+  Confirmed 2026-12-17 by the operator: "Best-effort".
 - **A3** [med] A bridge retry also posts the marker, before the label swap,
   because the swap re-adds `ai-implement` and is a new `labeled` event that
   `/ai-stats` counts as a dispatch (`internal/dispatch/redispatch.go:50`).
