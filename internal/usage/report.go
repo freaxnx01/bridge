@@ -152,6 +152,11 @@ type accumulator struct {
 }
 
 func newAccumulator(o Options) *accumulator {
+	// Every day key is formatted in this location, so a zero-value Options must
+	// fall back rather than panic on the nil dereference.
+	if o.Loc == nil {
+		o.Loc = time.UTC
+	}
 	return &accumulator{
 		opts:         o,
 		bySource:     map[string]float64{},
@@ -402,10 +407,14 @@ func reaches(r Report, budgetUSD, pace float64, now time.Time) (*time.Time, bool
 	if pace <= 0 {
 		return nil, false
 	}
-	at := now.Add(time.Duration((budgetUSD - r.TotalUSD) / pace * float64(24*time.Hour)))
-	if !at.Before(r.To) {
+	// Compare in days, before the conversion to a Duration: a near-idle window
+	// puts the crossing hundreds of thousands of days out, which overflows an
+	// int64 of nanoseconds and would wrap the answer into the past.
+	toBudget := (budgetUSD - r.TotalUSD) / pace
+	if toBudget >= days(r.To.Sub(now)) {
 		return nil, false
 	}
+	at := now.Add(time.Duration(toBudget * float64(24*time.Hour)))
 	return &at, true
 }
 

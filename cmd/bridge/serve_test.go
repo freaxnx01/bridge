@@ -6,10 +6,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/freaxnx01/bridge/internal/api"
 	"github.com/freaxnx01/bridge/internal/cockpit"
+	"github.com/freaxnx01/bridge/internal/dispatch"
 	imcp "github.com/freaxnx01/bridge/internal/mcp"
+	"github.com/freaxnx01/bridge/internal/usage"
 )
 
 func okHandler() http.Handler {
@@ -355,5 +358,35 @@ func TestInboxRoutes_DiffNeedsTheTokenButNoOrigin(t *testing.T) {
 				t.Fatalf("diff loaded = %v for status %d", loaded, w.Code)
 			}
 		})
+	}
+}
+
+// The weekly usage view is mounted and deliberately open, like the
+// dispatcher's history: a GET with no bearer and no Origin must answer.
+func TestUsageRoutes_MountedAndOpen(t *testing.T) {
+	served := false
+	h := &api.UsageHandler{
+		Host: "testhost",
+		Sources: api.UsageSources{
+			Entries: func(context.Context, time.Time) ([]usage.Entry, error) {
+				served = true
+				return nil, nil
+			},
+			Runs:   func() ([]usage.Run, error) { return nil, nil },
+			Config: func() (dispatch.Config, error) { return dispatch.Config{}, nil },
+		},
+	}
+	mux := http.NewServeMux()
+	registerUsageRoutes(mux, h)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost:7777/api/usage/weekly", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/usage/weekly = %d, want 200 without a token (%s)", w.Code, w.Body)
+	}
+	if !served {
+		t.Fatal("the request did not reach the usage handler")
+	}
+	if !strings.Contains(w.Body.String(), `"thisHostOnly":true`) {
+		t.Errorf("body is not the weekly usage payload: %s", w.Body)
 	}
 }

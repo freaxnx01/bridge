@@ -119,6 +119,17 @@ func TestBuildReport_NoData_EmptySlicesNotNil(t *testing.T) {
 	}
 }
 
+// BuildReport is the package's exported entry point, so a zero-value Options
+// must fall back to UTC rather than panic on the nil location.
+func TestBuildReport_NoLocation_FallsBackToUTC(t *testing.T) {
+	at := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	o := Options{From: at.Add(-time.Hour), To: at.Add(time.Hour), Now: at}
+	r := BuildReport([]Entry{{At: at, Model: "claude-opus-5-5", Tokens: Tokens{Output: 1_000_000}, SessionID: "s1"}}, nil, DefaultPricing(), o)
+	if len(r.Days) != 1 || r.Days[0].Date != "2026-12-14" {
+		t.Fatalf("days = %+v, want one UTC day", r.Days)
+	}
+}
+
 func TestProject_PaceAndBudget_ProjectsAndWarns(t *testing.T) {
 	from := time.Date(2026, 12, 13, 18, 0, 0, 0, time.UTC)
 	r := Report{From: from, To: from.AddDate(0, 0, 7), TotalUSD: 300}
@@ -138,6 +149,20 @@ func TestProject_PaceAndBudget_ProjectsAndWarns(t *testing.T) {
 	}
 	if Project(r, 650, 0, from.Add(5*time.Hour)) != nil {
 		t.Fatal("projection under 6h must be nil")
+	}
+}
+
+// A near-idle host week — normal for a multi-machine operator, since the page
+// counts this host only — puts the budget crossing ~117,000 days out. That
+// overflows an int64 Duration, so the unclamped arithmetic warned about a date
+// in the past instead of staying silent.
+func TestProject_NearIdleWindow_NoOverflowWarning(t *testing.T) {
+	from := time.Date(2026, 12, 13, 18, 0, 0, 0, time.UTC)
+	r := Report{From: from, To: from.AddDate(0, 0, 7), TotalUSD: 0.05}
+	now := from.Add(156 * time.Hour) // 6.5 days in → $0.0077/day
+	p := Project(r, 650, 900, now)
+	if p.ReachesBudgetAt != nil || p.Warning {
+		t.Fatalf("a near-idle window must not reach a $900 budget: %+v, at=%v", p, p.ReachesBudgetAt)
 	}
 }
 

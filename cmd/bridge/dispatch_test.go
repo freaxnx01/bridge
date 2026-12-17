@@ -460,8 +460,15 @@ func TestRecordRuns_TenDayOldRun_Retained(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	byRepo := map[string]bool{}
+	for _, r := range got.Runs {
+		byRepo[r.Repo] = true
+	}
+	if !byRepo["kept"] || !byRepo["bridge"] || byRepo["dropped"] {
+		t.Fatalf("want the 10-day run and the new one kept, the 16-day one dropped, got %+v", got.Runs)
+	}
 	if len(got.Runs) != 2 {
-		t.Fatalf("want 10-day run kept and 16-day dropped, got %+v", got.Runs)
+		t.Fatalf("want exactly 2 runs, got %+v", got.Runs)
 	}
 }
 
