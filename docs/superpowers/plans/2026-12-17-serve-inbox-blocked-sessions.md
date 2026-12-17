@@ -4,7 +4,7 @@
 
 **Goal:** Interactive agent sessions waiting for input show as cards in the cockpit inbox, linked to an issue when known, with **Open in Claude** via the session's Remote Control URL.
 
-**Architecture:** `claude agents --json` already reports `status: "waiting"` + `waitingFor`; the collector's 5 s sessions tick carries it into a new `Inbox.Sessions` slice. Herdr (when on `PATH`) adds blocked non-Claude agents and pane ids. The Remote Control URL is resolved lazily by a bearer-guarded `GET /api/inbox/session-link` that scrapes the session's tmux pane or Herdr pane.
+**Architecture:** `claude agents --json` already reports `status: "waiting"` + `waitingFor`; the collector's 5 s sessions tick carries it into a new `Inbox.Sessions` slice. Herdr (when on `PATH`) adds blocked non-Claude agents and pane ids. The Remote Control URL is resolved lazily by a bearer-guarded `GET /api/inbox/session-link`: first the URL `bridge launch --rc` recorded under `<cacheRoot>/rc-urls/<slot>`, then a best-effort scrape of the session's Herdr or tmux pane.
 
 **Tech Stack:** Go (stdlib `testing`, hand-rolled fakes), Svelte 5 + vitest.
 
@@ -26,6 +26,7 @@
 - `claude agents --json` from an older Claude Code with no `waitingFor` key → session parses, `WaitingFor` empty, never a card unless `status == "waiting"` (Task 1 test).
 - A waiting session whose cwd is in no known repo → card still shown with empty repo, hidden only when a repo filter is active (Tasks 3, 7 tests).
 - Session-link request for an id not on the inbox (stale card, probing) → 404 `not on the inbox`, no subprocess run (Task 5 test).
+- A slot relaunched without `--rc` → the recorded link of the previous session is deleted, never served (Task 6 `TestRecordRCURL_Table`).
 - Herdr installed but its server not running → `herdr` board source error, Claude cards unaffected (Task 4 test).
 - `waitingFor` missing on a waiting session → card shows "input needed" fallback text, not blank (Task 3 test).
 
@@ -199,7 +200,7 @@ Plus `TestBuildInbox_NoSessions_EmptyNonNilSlice`: `buildInbox()` → `Sessions 
 | other error | `GET ?session=s1` | `errors.New("tmux: boom")` | 502 `session read failed` (message not leaked) |
 | wrong method | `POST` | not called | 405, `Allow: GET` |
 
-Plus `TestInbox_NilSessions_SerializesEmptyArray` in `inbox_test.go`'s style: handler with `Inbox` returning zero `cockpit.Inbox` → body contains `"sessions":[]`.
+Plus `TestInbox_NilSessions_SerializesEmptyArray` in `internal/api/session_link_test.go`: handler with `Inbox` returning zero `cockpit.Inbox` → body contains `"sessions":[]`.
 - [ ] **Step 2: Run** `go test ./internal/api -run 'TestSessionLink_|TestInbox_NilSessions'` — expect FAIL.
 - [ ] **Step 3: Implement** the handler (reuse `allowGet`, `writeJSON`, `writeError`; log the unexpected error with `slog.Error`) and the `nonNilInbox` line.
 - [ ] **Step 4: Run** `go test -race ./internal/api` — expect PASS.
@@ -207,29 +208,35 @@ Plus `TestInbox_NilSessions_SerializesEmptyArray` in `inbox_test.go`'s style: ha
 
 ### Task 6: Wire serve — Herdr source, link resolver, route
 
-**Files:** `internal/launcher/rcurl.go`, `internal/launcher/rcurl_test.go`, `cmd/bridge/launch.go`, `cmd/bridge/session_link.go`, `cmd/bridge/session_link_test.go`, `cmd/bridge/pipeline.go`, `cmd/bridge/serve.go`, `cmd/bridge/serve_test.go`, `docs/cockpit.md`, `CHANGELOG.md`
+**Files:** `internal/launcher/rcurl.go`, `internal/launcher/rcurl_test.go`, `cmd/bridge/launch.go`, `cmd/bridge/launch_test.go`, `cmd/bridge/rcstore.go`, `cmd/bridge/rcstore_test.go`, `cmd/bridge/session_link.go`, `cmd/bridge/session_link_test.go`, `cmd/bridge/pipeline.go`, `cmd/bridge/serve.go`, `cmd/bridge/serve_test.go`, `docs/cockpit.md`, `CHANGELOG.md`
 
 **Interfaces:**
 - Consumes: `herdr.Client.Agents/ReadPane` (Task 2), `Collector.SessionCard` (Task 4), `api.SessionLinkHandler`, `api.ErrNoSessionCard`, `api.ErrNoRCLink` (Task 5), `herdr.SlotIDForPath`.
 - Produces:
   - `func launcher.LastRCURL(text string) string` — last `rcURLPattern` match or `""`; `cmd/bridge/launch.go` uses it instead of its own regex.
-  - `type sessionLinker struct { card func(id string) (cockpit.SessionCard, cockpit.HostedAgent, bool); tmux func(ctx context.Context, slot string) (string, error); herdrPane func(ctx context.Context, pane string) (string, error); mu sync.Mutex; cache map[string]string }` with `func (l *sessionLinker) Link(ctx context.Context, id string) (string, error)`.
+  - `func rcURLPath(slot string) string` = `filepath.Join(cacheRoot(), "rc-urls", slot)`; `func saveRCURL(slot, url string) error` (creates the dir, writes `url+"\n"`, 0o600); `func loadRCURL(slot string) (string, error)` (missing file → `"", nil`; content must match `launcher.LastRCURL` else `""`); `func forgetRCURL(slot string) error` (missing file is not an error).
+  - `type sessionLinker struct { card func(id string) (cockpit.SessionCard, cockpit.HostedAgent, bool); recorded func(slot string) (string, error); tmux func(ctx context.Context, slot string) (string, error); herdrPane func(ctx context.Context, pane string) (string, error); mu sync.Mutex; cache map[string]string }` with `func (l *sessionLinker) Link(ctx context.Context, id string) (string, error)`.
   - `registerInboxRoutes` gains a `linkH *api.SessionLinkHandler` parameter.
 
 - [ ] **Step 1: Write the failing tests**
   - `TestLastRCURL_Table`: no link → `""`; two links → the second; link followed by text → the link only.
   - `TestSessionLinker_Link_Table` (fakes for all three funcs):
-    - unknown id → `api.ErrNoSessionCard`, neither reader called;
-    - card with Herdr pane `w:p1` → `herdrPane("w:p1")` called, tmux not; URL returned;
-    - card without Herdr pane, cwd `/r/bridge/.worktrees/enrich-375` → `tmux` called with slot `herdr.SlotIDForPath(cwd)`;
+    - unknown id → `api.ErrNoSessionCard`, no reader called;
+    - recorded URL for the card's slot → returned, neither pane reader called;
+    - `recorded` returns an error → returned wrapped (502 path), pane readers not called;
+    - no recorded URL, card with Herdr pane `w:p1` → `herdrPane("w:p1")` called, tmux not; URL returned;
+    - no recorded URL, card without Herdr pane, cwd `/r/bridge/.worktrees/enrich-375` → `tmux` called with slot `herdr.SlotIDForPath(cwd)`;
     - reader text without a link → `api.ErrNoRCLink`;
     - second call for a found id → served from cache (reader call count stays 1);
     - a not-found result is not cached (second call reads again).
+  - `TestRCStore_RoundTrip` (`t.Setenv("XDG_CACHE_HOME", t.TempDir())` so `cacheRoot()` points into the temp dir): save then load returns the URL; load of an unknown slot → `"", nil`; a file holding garbage loads as `""`; forget then load → `""`; forget of a missing slot → nil.
+  - In `cmd/bridge/launch_test.go`, `TestRecordRCURL_Table` for `func recordRCURL(slot string, rc, started bool, url string) error`: rc with url → saved; rc with empty url → file untouched; not rc and started → forgotten; not rc and not started (already running) → untouched.
   - In `serve_test.go`, `TestRegisterInboxRoutes_SessionLinkNeedsBearer`: without `Authorization` → 401; with the token → reaches the handler (fake `Link`).
-- [ ] **Step 2: Run** `go test ./internal/launcher ./cmd/bridge -run 'TestLastRCURL_|TestSessionLinker_|TestRegisterInboxRoutes_SessionLink'` — expect FAIL.
+- [ ] **Step 2: Run** `go test ./internal/launcher ./cmd/bridge -run 'TestLastRCURL_|TestSessionLinker_|TestRCStore_|TestRecordRCURL_|TestRegisterInboxRoutes_SessionLink'` — expect FAIL.
 - [ ] **Step 3: Implement**
   - `launcher/rcurl.go` with the pattern from `cmd/bridge/launch.go:65`; switch `waitRCURL` to `launcher.LastRCURL`.
-  - `cmd/bridge/session_link.go`: the `sessionLinker`; production `tmux` = `exec.CommandContext(ctx, "tmux", "capture-pane", "-p", "-J", "-t", slot, "-S", "-200").Output()`; production `herdrPane` = `herdr.New().ReadPane(ctx, pane, 200)`.
+  - `cmd/bridge/rcstore.go` with the store functions; in `runLaunch` call `recordRCURL(t.Slot, launchRC, !running, res.RCURL)` after the RC wait — a failure is printed to stderr as a warning (`bridge: could not record remote control URL: …`) and does not fail the launch.
+  - `cmd/bridge/session_link.go`: the `sessionLinker` (order: `recorded(herdr.SlotIDForPath(card.CWD))`, then Herdr pane, then tmux); production `recorded` = `loadRCURL`; production `tmux` = `exec.CommandContext(ctx, "tmux", "capture-pane", "-p", "-J", "-t", slot, "-S", "-200").Output()`; production `herdrPane` = `herdr.New().ReadPane(ctx, pane, 200)`.
   - `cockpitSources` (`cmd/bridge/pipeline.go:109`): set `Hosted` only when `exec.LookPath("herdr")` succeeds, adapting `herdr.HostedAgent` → `cockpit.HostedAgent`.
   - `serve.go`: build the linker from `collector.SessionCard`, register `mux.Handle("/api/inbox/session-link", requireTokenConfigured(token, requireBearer(token, linkH)))` in `registerInboxRoutes` next to the diff route, with a comment that it is the only read serving a session link.
   - `docs/cockpit.md`: a short "Waiting for you" paragraph (sources, link resolution, guard). `CHANGELOG.md` `[Unreleased]` → `Added`: "Inbox shows interactive sessions waiting for input, with Open in Claude (#375)".
