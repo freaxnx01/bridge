@@ -113,9 +113,14 @@ func LinkedPR(runs []dispatch.RunRecord) int                 // pr of the newest
 func EverLabeled(events []forge.TimelineEvent, label string) bool
 ```
 
+Trusted author for PR comments is `github-actions[bot]`, as for run markers (`dispatch.Runs`).
+
 - [ ] **Step 1: Write the failing tests** — table-driven `TestDerive_*` in `derive_test.go` with helpers `at(h, m int) time.Time` (offset from `T0 = 2026-12-07T08:00:00Z`, a Monday), `ev(event, label string, t time.Time)`, `marker(t time.Time, durMs int64, pr int) forge.TimelineEvent` (a `commented` event by `github-actions[bot]` whose body ends with `<!-- ai-run: {"v":1,"duration_ms":…,"pr":…,"run_url":"u"} -->`). Assert names, classes and `Seconds` of every stage plus `ActiveSeconds`/`TotalSeconds`:
-  - `TestDerive_AutoMergePath_AllStages`: created 0:00; `enrichment-ongoing` labeled 1:00, unlabeled 2:00; `ai-implement` labeled 5:00; marker 6:00 dur 30 min pr 7; PR created 5:50; PR events `ready_for_review` 7:00, `auto_merge_enabled` 7:00, `merged` 7:30; issue `closed` 7:31. Want: `waiting-for-enrich` 3600 waiting · `enrich` 3600 active · `waiting-for-dispatch` 12600 waiting (2:00→5:30) · `implement` 1800 active (RunURL `u`) · `gates` 3600 active (6:00→7:00) · `merge` 1860 active (7:00→7:31). Active 10860, total 27060, `PR` 7.
-  - `TestDerive_HumanMerge_WaitingForReview`: same, without `auto_merge_enabled`, `merged` 9:00, `closed` 9:00 → `waiting-for-review` 7200 waiting, no `merge` stage (zero width dropped).
+  - `TestDerive_AutoMergePath_AllStages`: created 0:00; `enrichment-ongoing` labeled 1:00, unlabeled 2:00; `ai-implement` labeled 5:00; marker 6:00 dur 30 min pr 7; PR created 5:50; PR events: a trusted `commented` verdict at 7:00 (body `"<!-- review-pr:abc -->\n## Automated review — verdict: \`approve\`"` as a Go string), `ready_for_review` 7:00, `merged` 7:30; issue `closed` 7:31. Want: `waiting-for-enrich` 3600 waiting · `enrich` 3600 active · `waiting-for-dispatch` 12600 waiting (2:00→5:30) · `implement` 1800 active (RunURL `u`) · `gates` 3600 active (6:00→7:00) · `merge` 1860 active (7:00→7:31). Active 10860, total 27060, `PR` 7.
+  - `TestDerive_HumanMerge_WaitingForReview`: same, plus a trusted PR comment `Reviewed ✓ — promoted to ready. Merge is yours.` at 7:00, `merged` 9:00, `closed` 9:00 → `gates` 3600 (6:00→7:00), `waiting-for-review` 7200 waiting, no `merge` stage (zero width dropped).
+  - `TestDerive_ReviewHeldDraft_WaitingUntilReadyIsNotGates`: verdict `request_changes` at 7:00, `Review held: …` at 7:10, `ready_for_review` (actor a person) at day+9, `merged` right after → `gates` ends 7:00; `waiting-for-review` runs 7:00→merge.
+  - `TestDerive_NoVerdict_GatesEndAtReady`: no review-pr comment, `ready_for_review` 7:00, `merged` 8:00, no handoff comment → `gates` ends 7:00, then `merge` 7:00→close.
+  - `TestDerive_UntrustedVerdict_Ignored`: a `<!-- review-pr:` comment by `mallory` does not end gates.
   - `TestDerive_Retry_TwoImplementSegments`: markers 6:00 dur 30 min pr 0 and 8:00 dur 20 min pr 7, PR created 7:50, ready 9:00, closed by merge 9:00 (no auto-merge) → `… implement(5:30→6:00) · waiting-for-dispatch(6:00→7:40) · implement(7:40→8:00) · gates(8:00→9:00)`.
   - `TestDerive_NoEnrichment_StartsWaitingForDispatch`: no enrichment labels; first stage `waiting-for-dispatch` from created.
   - `TestDerive_MarkerWithoutDuration_SpansFromPreviousBoundary`: marker dur 0 → `implement` starts at the previous stage's end.
@@ -133,13 +138,17 @@ cursor := issue.Created
 push(name, t): t = min(t, end); if t > cursor append/merge-with-same-name-tail; cursor = t
 enrStart := first "labeled enrichment-ongoing"; enrEnd := first "unlabeled enrichment-ongoing" after enrStart
 if enrStart: push(waiting-for-enrich, enrStart); push(enrich, enrEnd or end)
-gateEnd := PR ready_for_review, else PR merged, else end   (no PR: end)
+verdict := newest trusted PR "commented" event whose body starts with "<!-- review-pr:" and is before merged/end
+gateEnd := verdict.Created, else PR ready_for_review, else PR merged, else end   (no PR: end)
+humanPath := verdict text ("verdict: `X`") != approve (when a verdict exists)
+             || any trusted PR comment containing "Merge is yours" or "Review held"
 for each run (sorted by Posted) with Posted <= gateEnd:
     start := Posted - DurationMs, or cursor when DurationMs == 0
     push(PR != nil && PR.Created <= start ? gates : waiting-for-dispatch, start)
     push(implement, Posted)  // carries RunURL
 if PR: push(gates, gateEnd)
-       if ready_for_review: autoMerge ? push(merge, end) : (push(waiting-for-review, merged or end); push(merge, end))
+       humanPath ? push(waiting-for-review, merged or end) : nothing
+       push(merge, end)
 elif runs: push(waiting-for-review, end)
 else:      push(waiting-for-dispatch, end)
 if issue.Closed is zero: last stage Open = true

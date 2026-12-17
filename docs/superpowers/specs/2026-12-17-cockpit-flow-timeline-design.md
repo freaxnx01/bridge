@@ -69,7 +69,7 @@ per week.
 
 ### Forge (GitHub only)
 
-- `forge.Issue` gains `Closed time.Time` (`json:"closed,omitempty"`) and
+- `forge.Issue` gains `Closed time.Time` (`json:"closed,omitzero"`) and
   `StateReason string` (`json:"state_reason,omitempty"`).
 - `(*GithubClient).ListClosedIssuesSince(ctx, owner, repo, since)` —
   `GET /repos/{o}/{r}/issues?state=closed&since=<RFC3339>&per_page=100`, paged
@@ -81,7 +81,7 @@ per week.
 
 ```go
 type TimelineEvent struct {
-	Event   string    // "labeled", "unlabeled", "commented", "ready_for_review", "auto_merge_enabled", "merged", "closed", ...
+	Event   string    // "labeled", "unlabeled", "commented", "ready_for_review", "merged", "closed", ...
 	Label   string    // labeled/unlabeled only
 	Actor   string    // login; for "commented" the comment author
 	Body    string    // "commented" only
@@ -109,9 +109,15 @@ Boundaries (first occurrence unless noted):
 | enrich | active | `enrichment-ongoing` labeled | its matching unlabeled |
 | waiting for dispatch | waiting | previous stage end (issue created if no enrichment) | first `ai-implement` labeled; also every gap between runs |
 | implement | active | each run: marker `Posted − DurationMs` | marker `Posted` |
-| gates | active | end of the last run once the PR exists | PR `ready_for_review` (else `merged`) |
-| waiting for review | waiting | `ready_for_review` (human-merge path) | PR `merged` |
-| merge | active | `ready_for_review` on the auto-merge path (an `auto_merge_enabled` event on the PR), else PR `merged` | issue `closed` |
+| gates | active | end of the last run once the PR exists | the newest trusted review-verdict comment on the PR (`<!-- review-pr:` marker); none → PR `ready_for_review`, else `merged` |
+| waiting for review | waiting | gates end, on the human path | PR `merged` |
+| merge | active | gates end on the auto-merge path, else PR `merged` | issue `closed` |
+
+**Human path vs auto-merge path:** the PR is on the human path when the last
+verdict is not `approve`, or a trusted PR comment says `Merge is yours` or
+`Review held` (agent-workflow `agent-implement.yml:2727-2729`; seen on
+game-rhyflitzer#2197 and bridge#435). Otherwise it is on the auto-merge path.
+"Trusted" means authored by `github-actions[bot]`, the same rule as run markers.
 
 Rules:
 
@@ -119,7 +125,7 @@ Rules:
   marker PR → no gates/review/merge stages; the issue's own `closed` ends the
   last stage.
 - **Implement** is one interval per trusted run marker posted before the PR's
-  `ready_for_review` (or `merged`, or the end). The run that opens the PR posts
+  gates end (see above). The run that opens the PR posts
   its marker *after* the PR exists, so runs are not cut at PR creation. A marker
   without `duration_ms` (pre-field runs) spans from the previous boundary to
   `Posted`. A gap before a run is *waiting for dispatch* while no PR exists yet,
@@ -237,13 +243,16 @@ Exact CSS colours, the duration formatter's wording (reuse `freshness.js`
 - **A2** [high] Implement time uses the marker's `duration_ms`; the pipeline emits
   it (agent-workflow `scripts/post-run-report.sh:633`). Bridge parses it
   additively (`runrecord.go:46-49`).
-- **A3** [med] Gates = after the PR exists, the non-run time up to `ready_for_review`; the pipeline promotes the
-  draft after review and envelope pass (agent-workflow `agent-implement.yml:2269-2281`,
-  `:2718-2729`). Rejected: ending gates at the first green check run — needs one
-  checks read per head SHA.
-- **A4** [med] Ready → merged is *merge* (active) when the PR has an
-  `auto_merge_enabled` event, else *waiting for review*. Rejected: a fixed
-  classification, which would charge auto-merge CI time to the human.
+- **A3** [med] Gates end at the newest trusted review-verdict comment on the PR
+  (`<!-- review-pr:` marker), not at `ready_for_review`. Evidence:
+  bridge#435 stayed a draft for 9 days after `Review held` until a human readied
+  and merged it, so draft→ready includes human waiting. Rejected: `ready_for_review`
+  as the boundary, which would count that wait as active gates.
+- **A4** [med] After the verdict, the time until merge is *waiting for review* on
+  the human path (verdict not `approve`, or a `Merge is yours` / `Review held`
+  comment), else *merge* (active). Rejected: an `auto_merge_enabled` event. A probe
+  of game-rhyflitzer#2197 and bridge#435 showed the REST timeline does not carry
+  it, and `merged_by` is the operator on both paths.
 - **A5** [med] Flow counts closed issues that were labeled `ai-implement` at some
   point and are not closed as `not_planned`. Rejected: every closed issue — manual
   issues would dilute the pipeline's number.
@@ -256,16 +265,16 @@ Exact CSS colours, the duration formatter's wording (reuse `freshness.js`
   `GET /api/flow`'s `issues` for #386's drill-down; no new page here.
 - **A9** [med] The linked PR is the newest trusted run marker's `pr`. Rejected:
   cross-reference parsing of `Closes #N` — untrusted and ambiguous.
-- **A12** [med] With runs but no linked PR, the time from the last run to the
-  close is *waiting for review*: a person closed it. Rejected: stretching the
-  last implement interval to the close, which would count human time as agent
-  time.
 - **A10** [high] Lookback 30 days, refresh hourly, cache in memory per
   `(repo, number, closed)` — the AC's own example and the collector's existing
   cache pattern (`collector.go:157`, `:848-898`).
 - **A11** [high] No one-way door: an additive endpoint, additive JSON fields,
   additive struct fields, no credentials, no money beyond a bounded REST read
   budget (≈3 calls per newly closed issue, once).
+- **A12** [med] With runs but no linked PR, the time from the last run to the
+  close is *waiting for review*: a person closed it. Rejected: stretching the
+  last implement interval to the close, which would count human time as agent
+  time.
 
 ## Consequences
 
