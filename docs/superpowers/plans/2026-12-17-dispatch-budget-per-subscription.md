@@ -772,6 +772,14 @@ Mechanical edit to the three existing tests: call `MeasureWindow` instead of `Me
 
 The expected numbers stay 77, 0 and unknown.
 
+**Sequencing with #456.** #456 also edits `internal/dispatchrun/budget.go`: it switches the scan to the deduplicating `usage.Scanner` and `usage.SumEntries`, and adds `TestMeasureWindowUSD_*` dedup tests. If `main` already has those changes when you start this task:
+
+- keep its scan and sum calls in place of `usage.ScanTranscripts` / `usage.SumWindow` below, and change only the attribution;
+- give #456's tests the same mechanical `MeasureWindow` edit as the existing tests;
+- treat the transcript figure in the new test as the deduplicated one. The single-row fixture is unaffected.
+
+Do not revert #456.
+
 - [ ] **Step 2: Run** `go test ./internal/dispatchrun -run MeasureWindow` and confirm it fails. The expected failure is a compile error: undefined `MeasureWindow`.
 
 - [ ] **Step 3: Implement.** Replace `internal/dispatchrun/budget.go` with:

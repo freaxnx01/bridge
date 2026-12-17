@@ -214,6 +214,11 @@ confident the decision is.
   `window_budget_usd` needs its own `/usage` reading, taken while logged in to
   that account.
 
+- **File overlap with #456.** #456 rewrites the same `MeasureWindowUSD`
+  (`internal/dispatchrun/budget.go`) to deduplicate transcript rows. Whichever
+  issue lands second has to rebase onto the other. The plan's Task 5 says how.
+  Do not dispatch both at once.
+
 ## Out of scope / follow-ups
 
 - Booking real run cost from `<!-- ai-run: … -->` markers into the ledger (A7).
