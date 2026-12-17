@@ -61,7 +61,9 @@ three-field struct of strings. Any other key is ignored and never copied.
 
 ### REST path
 
-`restHandler.ServeHTTP` (`internal/mcp/rest.go`) buffers the request body,
+`restHandler.ServeHTTP` (`internal/mcp/rest.go`) buffers the request body under
+an `http.MaxBytesReader` cap (1 MiB — buffering is what the streaming decoder
+used to make unnecessary, so the bound replaces its fail-on-first-bad-byte),
 restores it for the handler, wraps the `ResponseWriter` in a status recorder,
 and logs once after the switch returns: `transport=rest`, `method=POST`,
 `tool` (from the path), `forge/owner/repo` (same extractor), `status`,
@@ -71,7 +73,8 @@ and logs once after the switch returns: `transport=rest`, `method=POST`,
 - The handler ran and returned an error (400 invalid input, 500) ->
   `tool_error`, **Warn**.
 - The request never reached a tool (405 method, 404 unknown tool, 403
-  read-only put_file, 400 malformed JSON) -> `transport_error`, **Error**.
+  read-only put_file, 400 malformed or over-cap body) -> `transport_error`,
+  **Warn** (see A8: a 4xx is the caller's mistake; Error is for the rest).
 
 Distinguishing the two 400s: the status alone is not enough, so `restCall`
 marks the status recorder `invoked` right before it calls the shared handler.
@@ -116,19 +119,21 @@ one used. Tests inject a logger.
   (invalid-input messages), which the "no arguments" rule forbids; the audit log
   already records confirmed-write errors.
 - **A8** [med] REST requests rejected before a tool runs (404/405/403/malformed
-  JSON) are `transport_error` at Error. Rejected: a fourth outcome at Warn. The
-  confirmed levels define three outcomes only; a scanner hitting `/api/tools/`
-  with a bearer token is rare enough that Error noise is acceptable.
+  JSON) are `transport_error` — but at **Warn**, not Error: a caller mistake must
+  not reach journal-based alerting as a server fault. Error is kept for a
+  transport failure that is not a 4xx (an MCP protocol error, a 5xx). Rejected:
+  a fourth outcome, which would have split one failure class across two names.
 - **A9** [med] Requests refused by the bearer middleware (401) are not logged.
   Rejected: wrapping outermost. The middleware sits outside the code this change
   touches (`sdkauth.RequireBearerToken`, `cmd/bridge/mcp.go:158,199`) and the
   issue is about requests that reached the server.
 - **A10** [med] No change to log-level wiring. Without `-v` the default logger
-  only emits Error and above (`cmd/bridge/logging.go:20-26`), so Info lines
-  appear only under `bridge -v mcp serve` / `bridge -v serve`. The startup line
+  is **silent at every level** (`cmd/bridge/logging.go:20-26` sets the stderr
+  threshold above Error), so the whole request log — Error lines included —
+  appears only under `bridge -v mcp serve` / `bridge -v serve`. The startup line
   is Info too and was visible in the 2026-10-01 journal, so the deployment
-  already passes `-v`. Rejected: forcing Info for the MCP server. The docs
-  get one sentence saying so.
+  already passes `-v`. Rejected: forcing Info for the MCP server. The docs say
+  plainly that an empty journal means the flag is missing.
 - **A11** [high] Field names are snake_case (`duration_ms`, `transport`) to match
   existing lines such as `read_only` and `auth_mode` (`cmd/bridge/mcp.go:348`).
 

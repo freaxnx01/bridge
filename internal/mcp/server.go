@@ -10,6 +10,10 @@ import (
 func NewServer(deps Deps) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "bridge", Version: "v1"}, nil)
 
+	// One line per request, for both auth modes — cmd/bridge/mcp.go builds the
+	// static and the OAuth handler from this same server.
+	srv.AddReceivingMiddleware(requestLogMiddleware)
+
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_repos",
 		Description: "List repositories across the configured GitHub and Forgejo owners (live).",

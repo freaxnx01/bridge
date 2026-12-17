@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `bridge mcp serve` / `bridge serve`: **one log line per request** — method,
+  tool, forge/owner/repo, duration and outcome (`ok` Info, `tool_error` Warn,
+  `transport_error` Error, or Warn when it is a 4xx refused before any tool ran,
+  which is a caller mistake) for every MCP JSON-RPC request in both auth modes
+  and for the REST `/api/tools/` surface, which adds the HTTP status. Until now
+  the journal held only the startup line, so nothing recorded which calls
+  arrived, what they asked for or how they ended; the line is written when the
+  request finishes, so a call still in flight has not logged yet. Arguments,
+  bodies, tokens and tool-error text are never logged — only
+  `forge`/`owner`/`repo` are read out of a call's arguments. The whole request
+  log needs `-v`: without it the server logs nothing at all. (#327)
 - `bridge dispatch`: **attempt cap** — a candidate whose prior pipeline attempts
   already reached the cap is skipped with `attempt cap N/M` instead of being
   dispatched into a run `check-attempt-cap.sh` parks the same minute. Attempts
