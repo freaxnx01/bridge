@@ -26,6 +26,7 @@ import (
 	imcp "github.com/freaxnx01/bridge/internal/mcp"
 	"github.com/freaxnx01/bridge/internal/overview"
 	"github.com/freaxnx01/bridge/internal/remote"
+	"github.com/freaxnx01/bridge/internal/usage"
 	"github.com/freaxnx01/bridge/internal/web"
 )
 
@@ -277,6 +278,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 			return dispatch.ReadJournal(dispatchJournalDir(), since)
 		},
 	})
+	registerUsageRoutes(apiMux, newUsageHandler())
 	apiMux.Handle("/api/pipeline", pipelineH) // GET only; the handler answers other methods with 405
 	apiMux.Handle("/api/pipeline/refresh", guarded)
 	apiMux.Handle("/api/pipeline/enrich", guarded)
@@ -353,4 +355,51 @@ func registerInboxRoutes(mux *http.ServeMux, h *api.InboxHandler, diffH *api.Dif
 	// same-origin GET, and a bearer header is never attached cross-site, so
 	// the read is not CSRF-able.
 	mux.Handle("/api/inbox/diff", requireTokenConfigured(token, requireBearer(token, diffH)))
+}
+
+// registerUsageRoutes mounts this host's weekly subscription usage: read-only
+// and open, like the dispatcher's history.
+//
+// Open is a deliberate call, not the inbox's posture inherited by default. The
+// response carries no source code and no secrets, but it does name this host,
+// its projects (home-relative, absolute only for work outside $HOME), its
+// worktrees and its session IDs. That is metadata about what the operator works
+// on, so it is open on the same terms as the rest of the cockpit's reads: fine
+// on the 127.0.0.1 default and on the trusted LAN `bridge-serve.service` binds
+// to, and not something to expose to a network the operator does not own. An
+// operator reaching the cockpit from a phone off-LAN should tunnel rather than
+// bind it publicly — see docs/cockpit.md, "Auth".
+func registerUsageRoutes(mux *http.ServeMux, h *api.UsageHandler) {
+	// The scanner's per-file cache lives on the handler, so a reloaded Stats
+	// page does not re-read the whole transcript tree.
+	mux.Handle("/api/usage/weekly", h)
+}
+
+// newUsageHandler wires the weekly usage view to this host's transcripts, the
+// dispatch ledger and the dispatch config. The scanner is built once per
+// process so its per-file cache survives between page loads.
+func newUsageHandler() *api.UsageHandler {
+	scanner := &usage.Scanner{Root: transcriptRoot()}
+	host, err := os.Hostname()
+	if err != nil {
+		// Only a label on a page that already says "this host only".
+		host = "unknown"
+		slog.Warn("hostname unavailable for the usage view", "error", err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		slog.Warn("home directory unavailable for the usage view", "error", err)
+	}
+	return &api.UsageHandler{
+		Host: host,
+		Home: home,
+		Sources: api.UsageSources{
+			Entries: scanner.Scan,
+			Runs: func() ([]usage.Run, error) {
+				ledger, err := usage.LoadLedger(dispatchLedgerPath())
+				return ledger.Runs, err
+			},
+			Config: loadDispatchConfig,
+		},
+	}
 }

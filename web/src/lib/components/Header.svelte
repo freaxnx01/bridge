@@ -1,7 +1,7 @@
 <script>
   let { area, staleCount = 0, dispatchPaused = false, inboxCount = 0, onToken } = $props();
 
-  const placeholders = ['Repos', 'Issues&PRs', 'Integration', 'Stats', 'Infra'];
+  const placeholders = ['Repos', 'Issues&PRs', 'Integration', 'Infra'];
 </script>
 
 <header class="app-header">
@@ -14,6 +14,7 @@
     </a>
     <a class="nav" href="#pipeline" aria-current={area === 'pipeline' ? 'page' : undefined} class:active={area === 'pipeline'}>Pipeline</a>
     <a class="nav" href="#dispatcher" aria-current={area === 'dispatcher' ? 'page' : undefined} class:active={area === 'dispatcher'}>Dispatcher</a>
+    <a class="nav" href="#stats" aria-current={area === 'stats' ? 'page' : undefined} class:active={area === 'stats'}>Stats</a>
     {#each placeholders as name (name)}
       <button type="button" class="nav" disabled title="Coming later">{name}</button>
     {/each}

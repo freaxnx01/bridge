@@ -7,6 +7,7 @@
   import Inbox from './routes/Inbox.svelte';
   import Pipeline from './routes/Pipeline.svelte';
   import Dispatcher from './routes/Dispatcher.svelte';
+  import Stats from './routes/Stats.svelte';
   import { pipeline } from './lib/stores/pipeline.js';
   import { inbox, loadInbox, startInboxPolling } from './lib/stores/inbox.js';
   import { repos, loadRepos } from './lib/stores/repos.js';
@@ -71,9 +72,9 @@
   onToken={() => requestToken()}
 />
 
-<!-- Architecture is a static diagram and Dispatcher is the dispatcher's own
-     record rather than a repo view: neither has anything to filter. -->
-{#if area !== 'arch' && area !== 'dispatcher'}
+<!-- Architecture is a static diagram, Dispatcher is the dispatcher's own
+     record and Stats is host-wide: none of them has anything to filter. -->
+{#if area !== 'arch' && area !== 'dispatcher' && area !== 'stats'}
   <RepoFilterBar repos={$repos} filter={$repoFilter} {counts} />
 {/if}
 
@@ -84,6 +85,8 @@
     <Pipeline />
   {:else if area === 'dispatcher'}
     <Dispatcher />
+  {:else if area === 'stats'}
+    <Stats />
   {:else}
     <section class="arch">
       <h2>Architecture</h2>

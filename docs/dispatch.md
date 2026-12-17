@@ -28,7 +28,7 @@ Autonomous dispatch and interactive work (spec writing, `/enrich`, issue triage)
 
 It measures combined trailing-window consumption from two local sources:
 - **Interactive** — Claude Code transcripts under `~/.claude/projects/**/*.jsonl`, priced by a per-model rate table (four terms: input, output, cache read, cache write).
-- **Pipeline** — a local ledger of runs `bridge dispatch` itself dispatched, each priced at a calibrated `mean_run_cost_usd`.
+- **Pipeline** — a local ledger of runs `bridge dispatch` itself dispatched, each priced at a calibrated `mean_run_cost_usd`. It lives at `~/.cache/bridge/usage.json` and keeps **15 days** of runs: the rung sums only its trailing `window_hours`, but the cockpit's weekly usage view reads the previous weekly window, which reaches up to 14 days back.
 
 The rung runs **ahead of** the nightly/global/per-repo caps in `ApplyCaps` — it protects the operator, not the machine, so once the window is spent nothing else about a candidate matters. The projected cost of a candidate run accumulates within a single tick, so a tick with headroom for two runs cannot slip a third through.
 
@@ -399,6 +399,11 @@ Example with every key:
       "otherepo": 1
     }
   },
+  "usage": {
+    "weekly_reset": "Sun 18:00 Europe/Zurich",
+    "weekly_budget_usd": 0,
+    "context_threshold_tokens": 200000
+  },
   "repo_priority": ["agent-workflow", "ai-instructions", "*", "game-*"],
   "lanes": [
     { "name": "auto", "repos": ["game-*"], "autonomous": true, "dry_run": true,
@@ -412,6 +417,9 @@ Example with every key:
 
 Rates in `budget.pricing` are USD per million tokens; `pricing` overrides the built-in table per model, and omitted models keep their compiled-in defaults.
 
+The `usage` block configures the cockpit's Stats area only (see
+[`cockpit.md`](cockpit.md)). No dispatch rung, limit or schedule reads it.
+
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `schedule.windows` | array of objects | see example above | Spans of the local day dispatch acts in; `from` inclusive, `to` exclusive, `from > to` wraps past midnight; `budget_rung` turns the usage-budget rung on for that window |
@@ -420,6 +428,9 @@ Rates in `budget.pricing` are USD per million tokens; `pricing` overrides the bu
 | `budget.daytime_cap` | float | 0.80 | Fraction of `window_budget_usd` the rung allows before refusing; the remainder is reserved for the operator |
 | `budget.mean_run_cost_usd` | float | 2.0 | Calibrated per-run cost, used both for the ledger and for projecting a candidate's cost |
 | `budget.pricing` | object | {} | Per-model rate overrides (`input`/`output`/`cache_read`/`cache_write`, USD/Mtok); unnamed models keep their built-in defaults |
+| `usage.weekly_reset` | string | `""` | Cockpit Stats only — when the subscription's weekly window restarts, as `<weekday> <HH:MM> <IANA zone>` (e.g. `"Sun 18:00 Europe/Zurich"`). Empty or unparseable shows a rolling 7 days with a banner, and no projection |
+| `usage.weekly_budget_usd` | float | 0 | Cockpit Stats only — your own calibrated API-equivalent figure for a full week. `0` means no budget line and no warning; bridge never invents one, because the real weekly limit is not published |
+| `usage.context_threshold_tokens` | int | 200000 | Cockpit Stats only — context size (input + cache read + cache write) above which a turn counts as heavy |
 | `limits.global_open_prs` | int | 3 | Max open agent PRs across all repos before dispatch is blocked |
 | `limits.per_repo` | int | 1 | Default max open agent PRs per repo (applies to all repos unless overridden) |
 | `limits.max_dispatches_per_night` | int | 5 | Max dispatches per night window to bound unattended spend |
