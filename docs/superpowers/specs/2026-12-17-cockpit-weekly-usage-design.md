@@ -369,13 +369,15 @@ answers other methods with 405 (`allowGet`, `internal/api/inbox.go:78`):
   scatter one repo's cost across many short-lived `wt/…` dirs.
 - **A15** [med] No projection until 6 h of the window have elapsed. Rejected:
   always projecting. One busy first hour would extrapolate to absurd totals.
-- **A17** [med] The ASCII wireframe in this spec counts as the UI phase-1
+- **A17** [confirmed] The ASCII wireframe in this spec counts as the UI phase-1
   artifact, and the flow is trivial (load, toggle, retry). No separate
   `/ui:brainstorm` / `/ui:flow` approval round happens before dispatch.
   Rejected: blocking on an approval round, which headless enrichment cannot
   hold. The Dispatcher area (#387) shipped the same way: it has no
   `docs/design/` folder, and its wireframe lives in
   `docs/superpowers/specs/2026-11-12-cockpit-dispatch-insight-design.md`.
+  Confirmed 2026-12-17 by the operator: "Approve as is" — the wireframe
+  above is the approved phase-1 artifact.
 - **A16** [high] Context = input + cache read + cache write tokens of a turn,
   with a 200k default threshold from the issue, configurable.
 
