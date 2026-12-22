@@ -186,6 +186,30 @@ func TestReloader_Current_EditedFile_AppliesOnTheNextCall(t *testing.T) {
 	}
 }
 
+func TestParse_IncludeWithoutExclude_ReportsErrIncludeWithoutExclude(t *testing.T) {
+	_, err := Parse([]byte(`{"scope":{"include":["github:freaxnx01/bridge"]}}`))
+	if !errors.Is(err, ErrIncludeWithoutExclude) {
+		t.Fatalf("err = %v, want ErrIncludeWithoutExclude", err)
+	}
+}
+
+func TestParse_EmptyScopeBlock_NoError(t *testing.T) {
+	s, err := Parse([]byte(`{"scope":{"include":[]}}`))
+	if err != nil || s.Active() {
+		t.Fatalf("got %+v, %v; want inactive, nil", s, err)
+	}
+}
+
+func TestReloader_IncludeOnly_FailsOpenWithError(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "repos.json")
+	writeFile(t, p, `{"scope":{"include":["github:o/keep"]}}`)
+	r := &Reloader{Path: p, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	s, err := r.Current()
+	if !errors.Is(err, ErrIncludeWithoutExclude) || s.Active() {
+		t.Fatalf("want inactive scope plus ErrIncludeWithoutExclude, got %+v, %v", s, err)
+	}
+}
+
 func TestReloader_Current_OverlappingCallers_KeepNewestAsLastGood(t *testing.T) {
 	oldScope := Scope{Exclude: []string{"github:old/*"}}
 	newScope := Scope{Exclude: []string{"github:new/*"}}

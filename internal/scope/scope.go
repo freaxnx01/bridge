@@ -20,6 +20,12 @@ import (
 // could never match and is far likelier to be a typo than an intent.
 var ErrNoForgePrefix = errors.New(`pattern must start with a forge prefix, as in "github:owner/name"`)
 
+// ErrIncludeWithoutExclude marks a scope that lists include patterns but no
+// exclude pattern. Include only re-admits what an exclude hid, so such a file
+// would hide nothing — far likelier an allowlist written by mistake than an
+// intent, so it is reported like any other malformed file.
+var ErrIncludeWithoutExclude = errors.New("include without exclude hides nothing: a repo leaves scope only when an exclude pattern matches it")
+
 // Scope is the instance's repo scope. The zero value allows every repo.
 type Scope struct {
 	Exclude []string `json:"exclude"`
@@ -49,6 +55,9 @@ func Parse(data []byte) (Scope, error) {
 	include, err := normalized(f.Scope.Include)
 	if err != nil {
 		return Scope{}, fmt.Errorf("include: %w", err)
+	}
+	if len(include) > 0 && len(exclude) == 0 {
+		return Scope{}, ErrIncludeWithoutExclude
 	}
 	return Scope{Exclude: exclude, Include: include}, nil
 }

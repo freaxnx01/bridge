@@ -342,8 +342,9 @@ What an out-of-scope repo does:
 The hiding is never silent: the header shows "N repos hidden by scope" with the
 patterns as its tooltip, and `GET /api/pipeline` carries `scopeHidden`.
 
-A malformed file — invalid JSON, a pattern `path.Match` rejects, or a pattern
-without a `forge:` prefix — keeps the **last good scope** (no scope at all when
+A malformed file — invalid JSON, a pattern `path.Match` rejects, a pattern
+without a `forge:` prefix, or `include` patterns with no `exclude` (which would
+hide nothing, since `include` only re-admits what an `exclude` hid) — keeps the **last good scope** (no scope at all when
 there has not been one yet, so a typo on a fresh host hides nothing). It shows
 under `errors` with source `scope` and logs one warning per distinct error, not
 one per minute.
