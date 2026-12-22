@@ -24,7 +24,6 @@ import (
 	"github.com/freaxnx01/bridge/internal/dispatch"
 	"github.com/freaxnx01/bridge/internal/forge"
 	imcp "github.com/freaxnx01/bridge/internal/mcp"
-	"github.com/freaxnx01/bridge/internal/remote"
 	"github.com/freaxnx01/bridge/internal/scope"
 	"github.com/freaxnx01/bridge/internal/usage"
 	"github.com/freaxnx01/bridge/internal/web"
@@ -393,25 +392,15 @@ func newCaptureHandler(discover func() ([]core.Repo, error), notify func(eventTy
 			if err != nil {
 				return "", fmt.Errorf("discover repos: %w", err)
 			}
-			var tgt capture.Target
-			if p.Alias != "" {
-				r, err := core.ResolveAlias(p.Alias, repos)
-				if err != nil {
-					return "", err // ErrAliasNotFound / ErrAliasAmbiguous → mapped by the handler
-				}
-				tgt = capture.Target{Owner: r.Owner, Repo: r.Name}
-			} else {
-				resolved, err := resolveCaptureTarget(p.Target, os.Getenv("BRIDGE_IDEAS_LAB_REPO"), repos)
-				if err != nil {
-					return "", err
-				}
-				tgt = resolved
+			tgt, forgeName, err := resolveIdeaDestination(p, os.Getenv("BRIDGE_IDEAS_LAB_REPO"), repos)
+			if err != nil {
+				return "", err // ErrAliasNotFound / ErrAliasAmbiguous → mapped by the handler
 			}
-			tok, ok := remote.GitHubToken(reposRoots(), tgt.Owner)
-			if !ok {
-				return "", fmt.Errorf("no github token for owner %q", tgt.Owner)
+			writer, err := ideaWriterFor(forgeName, tgt.Owner)
+			if err != nil {
+				return "", err
 			}
-			return capture.CaptureIdea(c, forge.NewGithubClient(tok, os.Getenv("BRIDGE_GITHUB_API")), tgt, p.Text, time.Now())
+			return capture.CaptureIdea(c, writer, tgt, p.Text, time.Now())
 		},
 		Issue: func(c context.Context, p api.IssueParams) (forge.Issue, error) {
 			repos, err := discover()
