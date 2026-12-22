@@ -255,6 +255,9 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		Ticks: func(since time.Time) ([]dispatch.JournalRecord, error) {
 			return dispatch.ReadJournal(dispatchJournalDir(), since)
 		},
+		// The journal names an owner and a repo but no forge, and the
+		// dispatcher only ever acts on GitHub.
+		InScope: func(owner, name string) bool { return repoScope.Allows("github", owner, name) },
 	})
 	registerUsageRoutes(apiMux, newUsageHandler())
 	apiMux.Handle("/api/pipeline", pipelineH) // GET only; the handler answers other methods with 405

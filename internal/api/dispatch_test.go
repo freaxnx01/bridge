@@ -65,7 +65,7 @@ func TestDispatchHistory_NoTicks_EmptyArrays(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
 	}
-	if got := strings.TrimSpace(rec.Body.String()); got != `{"summary":[],"ticks":[]}` {
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"summary":[],"ticks":[],"scopeHidden":0}` {
 		t.Errorf("body = %s", got)
 	}
 }
@@ -175,3 +175,119 @@ func TestDispatch_Post_405(t *testing.T) {
 }
 
 var errReadJournal = errors.New("read journal dir: permission denied")
+
+// getJSON does the request and decodes the body into out, failing the test on
+// anything but 200.
+func getJSON(t *testing.T, h http.Handler, path string, out any) {
+	t.Helper()
+	rec := get(t, h, path)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s = %d, body %s", path, rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+		t.Fatalf("decode %s: %v", path, err)
+	}
+}
+
+// scopeRecords is one timer tick that looked at an in-scope repo once and an
+// out-of-scope one twice.
+func scopeRecords(at time.Time) []dispatch.JournalRecord {
+	return []dispatch.JournalRecord{{
+		At: at, Trigger: dispatch.TriggerTimer, Outcome: "decided",
+		Decisions: []dispatch.JournalDecision{
+			{Owner: "freaxnx01", Repo: "bridge", Issue: 1, Decision: "would_dispatch"},
+			{Owner: "freaxnx01", Repo: "game", Issue: 2, Decision: "skipped"},
+			{Owner: "freaxnx01", Repo: "game", Issue: 3, Decision: "skipped"},
+		},
+	}}
+}
+
+func scopeHandler(at time.Time, inScope func(owner, name string) bool) *DispatchHandler {
+	recs := scopeRecords(at)
+	return &DispatchHandler{
+		Ticks:   func(time.Time) ([]dispatch.JournalRecord, error) { return recs, nil },
+		Now:     func() time.Time { return at.Add(time.Hour) },
+		InScope: inScope,
+	}
+}
+
+func onlyBridge(_, name string) bool { return name == "bridge" }
+
+func TestDispatchHistory_OutOfScope_FilteredAndCounted(t *testing.T) {
+	at := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	h := scopeHandler(at, onlyBridge)
+	var got struct {
+		Summary     []dispatchrun.IssueSummary `json:"summary"`
+		Ticks       []dispatchrun.TickHeader   `json:"ticks"`
+		ScopeHidden int                        `json:"scopeHidden"`
+	}
+
+	getJSON(t, h, "/api/dispatch/history", &got)
+
+	if len(got.Summary) != 1 || got.ScopeHidden != 2 {
+		t.Fatalf("summary = %+v, scopeHidden = %d; want 1 row and 2", got.Summary, got.ScopeHidden)
+	}
+	if len(got.Ticks) != 1 || len(got.Ticks[0].Candidates) != 1 {
+		t.Errorf("tick candidates = %+v, want the in-scope one alone", got.Ticks)
+	}
+
+	getJSON(t, h, "/api/dispatch/history?scope=all", &got)
+
+	if len(got.Summary) != 3 || got.ScopeHidden != 2 {
+		t.Fatalf("scope=all: summary = %d rows, scopeHidden = %d; want 3 and 2", len(got.Summary), got.ScopeHidden)
+	}
+}
+
+func TestDispatchTick_OutOfScope_DecisionsFiltered(t *testing.T) {
+	at := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	h := scopeHandler(at, onlyBridge)
+	path := "/api/dispatch/ticks/" + url.PathEscape(at.Format(time.RFC3339))
+	var got struct {
+		Decisions   []dispatch.JournalDecision `json:"decisions"`
+		ScopeHidden int                        `json:"scopeHidden"`
+	}
+
+	getJSON(t, h, path, &got)
+
+	if len(got.Decisions) != 1 || got.Decisions[0].Repo != "bridge" || got.ScopeHidden != 2 {
+		t.Fatalf("decisions = %+v, scopeHidden = %d", got.Decisions, got.ScopeHidden)
+	}
+
+	getJSON(t, h, path+"?scope=all", &got)
+
+	if len(got.Decisions) != 3 || got.ScopeHidden != 2 {
+		t.Fatalf("scope=all: decisions = %d, scopeHidden = %d; want 3 and 2", len(got.Decisions), got.ScopeHidden)
+	}
+}
+
+func TestDispatchHistory_NilInScope_Unfiltered(t *testing.T) {
+	at := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	var got struct {
+		Summary     []dispatchrun.IssueSummary `json:"summary"`
+		ScopeHidden int                        `json:"scopeHidden"`
+	}
+
+	getJSON(t, scopeHandler(at, nil), "/api/dispatch/history", &got)
+
+	if len(got.Summary) != 3 || got.ScopeHidden != 0 {
+		t.Fatalf("summary = %d rows, scopeHidden = %d; want 3 and 0", len(got.Summary), got.ScopeHidden)
+	}
+}
+
+// The handler must never write through to the slice the journal reader
+// returned: the next request reads the same records.
+func TestDispatchHistory_Scoping_LeavesTheRecordsIntact(t *testing.T) {
+	at := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	recs := scopeRecords(at)
+	h := &DispatchHandler{
+		Ticks:   func(time.Time) ([]dispatch.JournalRecord, error) { return recs, nil },
+		Now:     func() time.Time { return at.Add(time.Hour) },
+		InScope: onlyBridge,
+	}
+
+	get(t, h, "/api/dispatch/history")
+
+	if len(recs[0].Decisions) != 3 {
+		t.Fatalf("decisions = %d, want the 3 the reader returned", len(recs[0].Decisions))
+	}
+}
