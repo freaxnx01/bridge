@@ -34,7 +34,7 @@
   <div class="backdrop">
     <form class="dialog" role="dialog" aria-modal="true" aria-labelledby="token-title" {onkeydown} onsubmit={save}>
       <h2 id="token-title">API token</h2>
-      <p>Needed for actions. Stored in this browser only.</p>
+      <p>Needed to read and act. Stored in this browser only.</p>
       {#if $tokenPrompt.rejected}<p class="error" role="alert">Token rejected</p>{/if}
       <label>
         <span class="visually-hidden">Token</span>

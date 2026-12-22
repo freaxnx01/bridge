@@ -5,6 +5,7 @@ vi.mock('../lib/stores/sse.js', () => ({
   sseEvent: { subscribe: (fn) => { fn(null); return () => {} } },
 }))
 
+import { setToken } from '../lib/token.js'
 import Dispatcher from './Dispatcher.svelte'
 
 const tickAt = (h) => new Date(2026, 10, 12, h, 0).toISOString()
@@ -200,5 +201,28 @@ describe('Dispatcher repo scope', () => {
     await waitFor(() =>
       expect(requests.some((u) => u.startsWith('/api/dispatch/ticks/') && u.includes('scope=all'))).toBe(true),
     )
+  })
+})
+
+// Every read needs the bearer (#518), so the first load of a tokenless page
+// was refused: saving one must fill the area without waiting for a click.
+describe('Dispatcher area, token saved', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    stubFetch([
+      ['/api/dispatch/history', history()],
+      ['/api/dispatch/ticks/', tickRecord()],
+    ])
+  })
+  afterEach(() => {
+    localStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  it('reloads when a token is saved', async () => {
+    render(Dispatcher)
+    await waitFor(() => expect(requests).toHaveLength(1))
+    setToken('tok')
+    await waitFor(() => expect(requests).toHaveLength(2))
   })
 })

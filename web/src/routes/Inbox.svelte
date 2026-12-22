@@ -65,7 +65,9 @@
 
   {#if hiddenByFilter}
     <FilterEmpty />
-  {:else}
+  {:else if !loadError}
+  <!-- Nothing loaded: "Nothing needs you." would be a claim about an inbox
+       this page never read. The error line above already says why. -->
   <section class="needs">
     {#if cards.length === 0}
       <p class="empty">Nothing needs you.</p>

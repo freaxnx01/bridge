@@ -93,6 +93,13 @@ describe('Inbox', () => {
       expect(screen.getByText(/500 Internal Server Error/)).toBeTruthy()
     })
 
+    it('shows no empty state when the inbox could not be read', async () => {
+      await renderInbox(null, 'BRIDGE_API_TOKEN not set')
+
+      expect(screen.getByText('BRIDGE_API_TOKEN not set')).toBeTruthy()
+      expect(screen.queryByText('Nothing needs you.')).toBeNull()
+    })
+
     it('still warns about failed comment reads when the filter hides every card', async () => {
       repoFilter.set({ forge: '', owner: '', repos: ['github:gone/away'] })
       await renderInbox({ cards: [cardA()], waiting: [], parked: [], errors: { 'comments o/a#5': 'x' } })

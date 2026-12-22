@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/svelte'
+import { render, screen, fireEvent, waitFor } from '@testing-library/svelte'
+import { setToken } from '../lib/token.js'
 import Stats from './Stats.svelte'
 
 vi.mock('../lib/stores/usage.js', () => ({ loadUsage: vi.fn() }))
@@ -63,5 +64,21 @@ describe('Stats', () => {
     loadUsage.mockRejectedValue(new Error('/api/usage/weekly: 502'))
     render(Stats)
     expect(await screen.findByRole('button', { name: /retry/i })).toBeTruthy()
+  })
+})
+
+describe('Stats, token saved', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    loadUsage.mockReset()
+  })
+  afterEach(() => localStorage.clear())
+
+  it('reloads when a token is saved', async () => {
+    loadUsage.mockResolvedValue({ thisHostOnly: true, resetConfigured: true, warnings: [], current: report(1), previous: report(2) })
+    render(Stats)
+    await waitFor(() => expect(loadUsage).toHaveBeenCalledTimes(1))
+    setToken('tok')
+    await waitFor(() => expect(loadUsage).toHaveBeenCalledTimes(2))
   })
 })
