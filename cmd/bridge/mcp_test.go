@@ -613,9 +613,11 @@ func TestClientForMCPWith_ForgejoReResolvesTokenOn401(t *testing.T) {
 	var calls int32
 	lookup := rotatingLookup(&calls)
 	srv, seen := headerRecorder(t, "token new")
-	t.Setenv("BRIDGE_FORGEJO_API", srv.URL)
 	resolve := clientForMCPWith(nil, forgeTokenLookup{
-		forgejo: func([]string) (string, bool) { return lookup() },
+		forgejo: func([]string) (string, string, bool) {
+			tok, ok := lookup()
+			return tok, srv.URL, ok
+		},
 	})
 
 	c := resolve("forgejo", "freax")
@@ -630,10 +632,34 @@ func TestClientForMCPWith_ForgejoReResolvesTokenOn401(t *testing.T) {
 	}
 }
 
+// TestClientForMCPWith_ForgejoHostChangeKeepsNewTokenAway pins #204 on the
+// refresh path: when the .envrc moves to a new host between the client's
+// creation and a 401, the re-resolved token belongs to that new host and must
+// not be replayed against the old one.
+func TestClientForMCPWith_ForgejoHostChangeKeepsNewTokenAway(t *testing.T) {
+	var calls int32
+	lookup := rotatingLookup(&calls)
+	srv, seen := headerRecorder(t, "token new")
+	resolve := clientForMCPWith(nil, forgeTokenLookup{
+		forgejo: func([]string) (string, string, bool) {
+			tok, ok := lookup()
+			if tok == "new" {
+				return tok, "https://moved.example", ok
+			}
+			return tok, srv.URL, ok
+		},
+	})
+	_, _ = resolve("forgejo", "freax").ListRepos(context.Background(), "freax")
+
+	if got := seen(); len(got) != 1 || got[0] != "token old" {
+		t.Fatalf("old host saw %v, want only the old token", got)
+	}
+}
+
 func TestClientForMCPWith_UnconfiguredStaysNil(t *testing.T) {
 	resolve := clientForMCPWith(nil, forgeTokenLookup{
 		github:  func([]string, string) (string, bool) { return "", false },
-		forgejo: func([]string) (string, bool) { return "", false },
+		forgejo: func([]string) (string, string, bool) { return "", "", false },
 	})
 	if resolve("github", "acme") != nil || resolve("forgejo", "freax") != nil {
 		t.Fatal("an unconfigured target must still resolve to nil")

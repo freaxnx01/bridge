@@ -21,6 +21,10 @@ func TestAgentYAMLOptsIntoAIMerge(t *testing.T) {
 		{"wired for human merge only", "jobs:\n  agent:\n    with:\n      ai-review-human-merge: true\n", false},
 		{"explicitly disabled", "    with:\n      ai-review-ai-merge: false\n", false},
 		{"mentioned in a comment", "# ai-review-ai-merge: true\n", false},
+		{"trailing comment", "    with:\n      ai-review-ai-merge: true  # flipped after #1429\n", true},
+		{"trailing comment single space", "    with:\n      ai-review-ai-merge: true # note\n", true},
+		{"hash without preceding space", "    with:\n      ai-review-ai-merge: true#note\n", false},
+		{"disabled with trailing comment", "    with:\n      ai-review-ai-merge: false  # not yet\n", false},
 		{"no with block at all", "on: issues\n", false},
 		{"empty file", "", false},
 	}

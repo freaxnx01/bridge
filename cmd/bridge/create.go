@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -55,25 +56,16 @@ func newCreateCmd() *cobra.Command {
 }
 
 // forgejoTargetDir resolves the per-user git-forgejo directory and the env
-// values bridge needs to talk to the Forgejo instance. Both FORGEJO_TOKEN and
-// BRIDGE_FORGEJO_API are loaded from the directory's .envrc (via direnv) and
-// fall back to the process env when direnv has nothing to say. This lets a
-// self-hosted user keep both `export FORGEJO_TOKEN=…` and
-// `export BRIDGE_FORGEJO_API=https://git.example.com` next to each other in
-// the same .envrc instead of having to set the API URL globally.
+// values bridge needs to talk to the Forgejo instance. FORGEJO_TOKEN and
+// BRIDGE_FORGEJO_API come as a pair from that directory's scope (see
+// remote.ForgejoEnv), so a self-hosted user can keep both
+// `export FORGEJO_TOKEN=…` and `export BRIDGE_FORGEJO_API=https://git.example.com`
+// next to each other in the same .envrc instead of setting the API URL globally.
 func forgejoTargetDir() (dir, token, api string, err error) {
 	for _, root := range reposRoots() {
 		d := filepath.Join(root, "git-forgejo")
 		if dirExists(d) {
-			env := remote.EnvFromDirenv(d, []string{"FORGEJO_TOKEN", "BRIDGE_FORGEJO_API"})
-			tok := env["FORGEJO_TOKEN"]
-			if tok == "" {
-				tok = os.Getenv("FORGEJO_TOKEN")
-			}
-			a := env["BRIDGE_FORGEJO_API"]
-			if a == "" {
-				a = os.Getenv("BRIDGE_FORGEJO_API")
-			}
+			tok, a := remote.ForgejoEnv(d)
 			return d, tok, a, nil
 		}
 	}
@@ -154,10 +146,23 @@ func createAndClone(ctx context.Context, name, forgeName string, private bool) (
 		return core.Repo{}, forge.RepoRef{}, fmt.Errorf("created %s but clone failed: %w\nclone manually: git clone %s %s",
 			ref.HTMLURL, err, ref.SSHURL, targetDir)
 	}
+	recordClonedRepoMeta(targetDir, ref)
 	return core.Repo{
 		Name: ref.Name, Path: targetDir, Forge: forgeName, Owner: ref.Owner,
 		Visibility: vis, DefaultBranch: ref.DefaultBranch, RemoteURL: ref.SSHURL,
 	}, ref, nil
+}
+
+// recordClonedRepoMeta upserts a freshly cloned repo's metadata into
+// repo-meta.json so keyword search finds it before the next full refresh.
+// Best-effort: the clone already succeeded, and a missed write only delays
+// keyword search until `bridge list -r --refresh`, so the error is reported
+// on stderr rather than returned.
+func recordClonedRepoMeta(repoPath string, ref forge.RepoRef) {
+	metaPath := filepath.Join(cacheRoot(), "repo-meta.json")
+	if err := remote.UpsertRepoMeta(metaPath, reposRoots(), repoPath, ref, time.Now()); err != nil {
+		fmt.Fprintf(os.Stderr, "bridge: warning: repo-meta.json not updated: %v\n", err)
+	}
 }
 
 func runCreate(cmd *cobra.Command, name, forgeName string, public, asJSON bool) error {

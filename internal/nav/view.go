@@ -853,12 +853,23 @@ func (m Model) repoArchivedTag(r repoRow) string {
 //
 // The notice replaces the hint text instead of adding a line, so the frame
 // height does not depend on whether there is something to say (issues
-// #256/#258: the dashboard grid must not bounce).
+// #256/#258: the dashboard grid must not bounce). A failure renders in stBad
+// and progress in stText, so an error reads as one (#287).
 func (m Model) hintLine(left string) string {
 	if notice := m.statusNotice(); notice != "" {
-		return m.footerLine(stText.Render(notice))
+		return m.footerLine(m.statusStyle().Render(notice))
 	}
 	return m.footerLine(stMuted.Render(left))
+}
+
+// statusStyle is the style the current notice renders in: the error colour for
+// a failure, the normal text colour for progress. Colour is the whole
+// distinction — there is no prefix glyph and no change to the text itself.
+func (m Model) statusStyle() lipgloss.Style {
+	if m.statusKind == statusError {
+		return stBad
+	}
+	return stText
 }
 
 // statusNotice is the status worth showing the user, clamped to exactly one

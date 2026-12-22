@@ -23,6 +23,7 @@ on a phone as well as on a PC. Back and Forward work.
 | `#inbox`, `''`, `#`, anything unknown | Inbox |
 | `#pipeline` | Pipeline board |
 | `#dispatcher` | Dispatcher |
+| `#stats` | Stats (subscription usage) |
 | `#arch` | Architecture |
 | `#inbox/<owner>/<repo>/<n>` (`n` a positive integer) | Inbox with that issue's detail open |
 
@@ -190,6 +191,88 @@ so it shows dry-run and live ticks alike. Read-only: no buttons.
   and opens the latest.
 - **Tick detail:** the ranked list from that tick: rank, verdict, deciding rung,
   skip reason, and the gates at that moment.
+
+## Stats area
+
+Where this host's Claude subscription went in the current and the previous
+weekly window. Read-only: no buttons beyond the window toggle and a retry.
+The repo filter bar is hidden, as for the Dispatcher — the view is host-wide.
+
+**What the figures are.** API-equivalent cost: what the same turns would have
+cost through the API, priced with bridge's own table
+(`budget.pricing` in [`dispatch.md`](dispatch.md)). The subscription's weekly
+limit is weighted in a way Anthropic does not publish, so **none of this is the
+quota**. Read the proportions and the burn rate, not the dollars.
+
+**Sources.**
+
+| Source | Read from | Classified by |
+|---|---|---|
+| `interactive` | `~/.claude/projects/**/*.jsonl` | anything not under the autopilot root |
+| `autopilot` | the same transcripts | `cwd` under `~/.cache/agent-workflow/autopilot/` |
+| `pipeline` | `~/.cache/bridge/usage.json` | every run bridge dispatched |
+
+- **This host only.** Transcripts written on other machines that share the
+  subscription (WSL2, Win11) are not read. The page says so.
+- **Autopilot is a path prefix, never a substring.** An ordinary worktree named
+  `autopilot` is interactive work. `/enrich --headless` launched from the
+  cockpit's Enrich button runs in the repo directory, so it counts as
+  interactive too.
+- **Pipeline cost is an estimate**, the ledger's dispatch-time
+  `mean_run_cost_usd` — runs execute on GitHub Actions and leave no local
+  transcript. Runs labelled `ai-implement` by hand never reach the ledger and
+  are invisible here. Pipeline runs therefore count towards the total, the
+  sources, the projects and the days, and are absent from the model, agent and
+  token-class splits.
+- **Turns are deduplicated** on `(message.id, requestId)` across all files.
+  Claude Code writes one row per content block of an assistant message, each
+  repeating the same `message.usage`, so counting rows roughly doubles the cost.
+  The dispatch budget rung does not read transcripts (#432), so its figure is
+  not comparable with these.
+- Subagent transcripts (`<session>/subagents/*.jsonl`, and rows with
+  `isSidechain`) are included, and roll up into their parent session.
+
+**The window** comes from `usage.weekly_reset` in `dispatch.json` (see
+[`dispatch.md`](dispatch.md)). Unset or unparseable falls back to a rolling
+seven days with a banner, rather than guessing a weekday — a wrong guess would
+silently misalign every figure. The projection appears only with a configured
+reset, and only after six hours of the window have elapsed. It names a day
+you reach `usage.weekly_budget_usd` only when you have calibrated one.
+
+### `GET /api/usage/weekly`
+
+Open and read-only, like `GET /api/dispatch/history`. Memoized for 60 s; the
+first call after a restart scans the whole transcript tree and can take
+seconds. Other methods get `405`; a transcript, ledger or config read error
+gets `502`.
+
+```json
+{
+  "host": "hostname", "thisHostOnly": true, "basis": "api-equivalent",
+  "resetConfigured": true, "warnings": [], "generatedAt": "RFC3339",
+  "current": {
+    "from": "RFC3339", "to": "RFC3339", "totalUsd": 612.0,
+    "bySource": [{"key": "interactive", "usd": 563.0, "share": 0.92}],
+    "byProject": [{"key": "repos/gh/o/bridge", "usd": 300.0, "share": 0.49}],
+    "byModel": [], "byAgent": [], "byTokenClass": [],
+    "context": {"threshold": 200000, "turns": 9501, "heavyTurns": 1995, "heavyUsd": 294.0},
+    "days": [{"date": "2026-12-14", "usd": 180.0, "bySource": {"interactive": 180.0}}],
+    "topSessions": [{"id": "", "project": "", "worktree": "", "source": "interactive",
+                     "start": "RFC3339", "usd": 0, "turns": 0, "subagentUsd": 0, "peakContext": 0}],
+    "projection": {"elapsedHours": 60, "remainingHours": 108, "paceUsdPerDay": 160,
+                   "projectedUsd": 1120, "previousUsd": 1050, "budgetUsd": 900,
+                   "reachesBudgetAt": "RFC3339", "warning": true}
+  },
+  "previous": {"...": "the same shape, projection null"}
+}
+```
+
+- `byProject` keeps the top 10 and folds the rest into `other`; `topSessions`
+  is the 10 most expensive.
+- Every array is `[]` when empty, never `null`. A fresh install with no
+  transcripts and no ledger answers `200` with zero totals.
+- `warnings` carries the `weekly_reset` parse error when there is one.
+- `resetConfigured: false` means the windows are the rolling fallback.
 
 ## Labels read
 
@@ -519,6 +602,8 @@ rejected for any other agent.
 
 - Writes need `BRIDGE_API_TOKEN` as `Authorization: Bearer <token>`. If it is unset, the write endpoints answer `503` and do nothing.
 - `GET /api/inbox/diff` needs the same token (but no `Origin`): it is the one read that serves source code. See its section above.
+- `GET /api/overview` needs the same token too: it resolves per-owner forge tokens, so it can carry issue titles and URLs from private repos. A missing `Origin` passes (a browser sends none on a same-origin `GET`); one that is present must be on the allowlist below, otherwise `403`. It answers `503` when `BRIDGE_API_TOKEN` is unset. The page reads it only once a token is stored and never prompts for one on its own.
+- `GET /api/usage/weekly` is open, like `GET /api/dispatch/history`. It serves no source code and no secrets, but it does name this host, its projects (home-relative; absolute for work outside `$HOME`), its worktrees and its session IDs — metadata about what you work on. That is fine on the loopback default and on the trusted LAN the service binds to. Reach the cockpit from a phone over a tunnel (or a VPN), not by binding it to a network you do not own.
 - The `Origin` header must be `localhost:<port>`, `127.0.0.1:<port>`, or an entry in `BRIDGE_COCKPIT_ORIGINS` (comma-separated `host[:port]`). The allowlist is explicit and never derived from the request's `Host`, which defends against DNS rebinding.
 - `bridge-serve.service` binds `0.0.0.0:7777` because FlowHub needs `/api/capture` over the LAN. Reads are therefore LAN-open, as they were before; writes still need token and origin.
 - The page stores the token in the browser after you enter it once with the 🔑 button.

@@ -1,8 +1,9 @@
-// Package usage measures Claude subscription consumption over a trailing
-// window. It has two sources: Claude Code's local transcripts (interactive
-// work) and a ledger of pipeline runs bridge dispatched itself.
+// Package usage measures Claude subscription consumption. It has two sources:
+// Claude Code's local transcripts, which the cockpit's Stats view reports, and a
+// ledger of pipeline runs bridge dispatched itself, which the dispatch budget
+// rung measures.
 //
-// Everything here except ScanTranscripts, LoadLedger and WriteLedger is a pure
+// Everything here except Scanner, LoadLedger and WriteLedger is a pure
 // function over plain structs — no network, no clock, no filesystem — which is
 // what makes the arithmetic table-testable.
 package usage

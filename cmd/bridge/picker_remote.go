@@ -353,6 +353,7 @@ func cloneRemoteRepo(ref forge.RepoRef) (string, error) {
 		_ = os.RemoveAll(targetDir)
 		return "", fmt.Errorf("clone: %w", err)
 	}
+	recordClonedRepoMeta(targetDir, ref)
 	return targetDir, nil
 }
 

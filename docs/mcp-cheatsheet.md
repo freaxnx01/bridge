@@ -105,7 +105,8 @@ and listens until `SIGINT`/`SIGTERM` (graceful shutdown, 10s drain).
 | `BRIDGE_MCP_PUT_FILE_ALLOWLIST` | no | Overrides `--put-file-allowlist` when set |
 | `BRIDGE_AUDIT_LOG_PATH` | no | Where confirmed writes are logged (default `~/.local/state/bridge/audit.jsonl`, or under `$XDG_STATE_HOME`) |
 | `BRIDGE_MCP_ISSUER`, `BRIDGE_OIDC_*`, … | with `--auth=oauth` | See the README's `--auth=oauth` section for the full list |
-| `BRIDGE_GITHUB_API` / `BRIDGE_FORGEJO_API` | no | Override the default API base URLs (self-hosted Forgejo, GitHub Enterprise, etc.) |
+| `BRIDGE_GITHUB_API` | no | Override the GitHub API base URL (GitHub Enterprise); defaults to `api.github.com` |
+| `BRIDGE_FORGEJO_API` | for any Forgejo access | The Forgejo instance's base URL, e.g. `https://git.example.com`. There is **no default**: without it every Forgejo call fails rather than send your token to a host you did not choose. Set it next to `FORGEJO_TOKEN` in the `git-forgejo` `.envrc`, or in the service's `EnvironmentFile` |
 
 Per-owner **GitHub** tokens and the single **Forgejo** token are resolved the
 same way the rest of `bridge` resolves them — via `direnv` in each repo's

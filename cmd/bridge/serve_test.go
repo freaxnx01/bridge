@@ -2,14 +2,19 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/freaxnx01/bridge/internal/api"
 	"github.com/freaxnx01/bridge/internal/cockpit"
+	"github.com/freaxnx01/bridge/internal/core"
+	"github.com/freaxnx01/bridge/internal/dispatch"
 	imcp "github.com/freaxnx01/bridge/internal/mcp"
+	"github.com/freaxnx01/bridge/internal/usage"
 )
 
 func okHandler() http.Handler {
@@ -353,6 +358,143 @@ func TestInboxRoutes_DiffNeedsTheTokenButNoOrigin(t *testing.T) {
 			}
 			if loaded != (tc.want == http.StatusOK) {
 				t.Fatalf("diff loaded = %v for status %d", loaded, w.Code)
+			}
+		})
+	}
+}
+
+// The weekly usage view is mounted and deliberately open, like the
+// dispatcher's history: a GET with no bearer and no Origin must answer.
+func TestUsageRoutes_MountedAndOpen(t *testing.T) {
+	served := false
+	h := &api.UsageHandler{
+		Host: "testhost",
+		Sources: api.UsageSources{
+			Entries: func(context.Context, time.Time) ([]usage.Entry, error) {
+				served = true
+				return nil, nil
+			},
+			Runs:   func() ([]usage.Run, error) { return nil, nil },
+			Config: func() (dispatch.Config, error) { return dispatch.Config{}, nil },
+		},
+	}
+	mux := http.NewServeMux()
+	registerUsageRoutes(mux, h)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost:7777/api/usage/weekly", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/usage/weekly = %d, want 200 without a token (%s)", w.Code, w.Body)
+	}
+	if !served {
+		t.Fatal("the request did not reach the usage handler")
+	}
+	if !strings.Contains(w.Body.String(), `"thisHostOnly":true`) {
+		t.Errorf("body is not the weekly usage payload: %s", w.Body)
+	}
+}
+
+// A repo-discovery failure must reach the operator as a 500 naming the
+// discovery, on both capture endpoints and both resolution paths — never as a
+// 404 for an alias that may well exist.
+func TestNewCaptureHandler_DiscoveryFails_500NotUnknownAlias(t *testing.T) {
+	failing := func() ([]core.Repo, error) { return nil, errors.New("walk /repos: permission denied") }
+	cases := []struct{ name, path, body string }{
+		{"idea alias", "/api/capture/idea", `{"alias":"br","text":"x"}`},
+		{"idea target", "/api/capture/idea", `{"target":"bridge","text":"x"}`},
+		{"issue alias", "/api/capture/issue", `{"alias":"br","title":"x"}`},
+		{"issue owner+repo", "/api/capture/issue", `{"owner":"freaxnx01","repo":"bridge","title":"x"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			notified := 0
+			h := newCaptureHandler(failing, func(string, any) { notified++ })
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != http.StatusInternalServerError {
+				t.Fatalf("status = %d, want 500; body %s", w.Code, w.Body)
+			}
+			if !strings.Contains(w.Body.String(), "discover repos") ||
+				!strings.Contains(w.Body.String(), "permission denied") {
+				t.Errorf("body = %s, want the wrapped discovery error", w.Body)
+			}
+			if strings.Contains(w.Body.String(), "unknown alias") {
+				t.Errorf("body = %s, discovery failure reported as unknown alias", w.Body)
+			}
+			if notified != 0 {
+				t.Errorf("notify called %d times on failure, want 0", notified)
+			}
+		})
+	}
+}
+
+// The 404 for a genuinely unknown alias stays a 404 when discovery succeeds.
+func TestNewCaptureHandler_DiscoveryOK_UnknownAliasStill404(t *testing.T) {
+	ok := func() ([]core.Repo, error) {
+		return []core.Repo{{Owner: "o", Name: "n", Forge: "github"}}, nil
+	}
+	h := newCaptureHandler(ok, func(string, any) {})
+	req := httptest.NewRequest(http.MethodPost, "/api/capture/issue", strings.NewReader(`{"alias":"nope","title":"x"}`))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404; body %s", w.Code, w.Body)
+	}
+}
+
+// TestOverviewRoute_GuardedLikeTheDataRoutes pins the /api/overview guard: it
+// resolves per-owner forge tokens, so it can return issue titles from private
+// repos and must not be readable without the bearer. A browser sends no Origin
+// on a same-origin GET, so a missing Origin passes; a foreign one does not.
+func TestOverviewRoute_GuardedLikeTheDataRoutes(t *testing.T) {
+	cases := []struct {
+		name, token, origin, auth string
+		want                      int
+	}{
+		{"no token configured", "", "", "", http.StatusServiceUnavailable},
+		{"no bearer", "secret", "", "", http.StatusUnauthorized},
+		{"wrong bearer", "secret", "", "Bearer nope", http.StatusUnauthorized},
+		{"cross-origin without bearer", "secret", "http://evil.example", "", http.StatusUnauthorized},
+		{"foreign origin", "secret", "http://evil.example", "Bearer secret", http.StatusForbidden},
+		{"bearer, same-origin GET without Origin", "secret", "", "Bearer secret", http.StatusOK},
+		{"bearer, allowed origin", "secret", "http://localhost:7777", "Bearer secret", http.StatusOK},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			registerOverviewRoute(mux, okHandler(), tc.token, testAllowlist())
+			req := httptest.NewRequest(http.MethodGet, "http://localhost:7777/api/overview", nil)
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			if tc.auth != "" {
+				req.Header.Set("Authorization", tc.auth)
+			}
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, req)
+			if w.Code != tc.want {
+				t.Fatalf("status = %d, want %d (%s)", w.Code, tc.want, w.Body)
+			}
+		})
+	}
+}
+
+func TestRequireAllowedOriginIfPresent(t *testing.T) {
+	cases := []struct {
+		name, origin string
+		want         int
+	}{
+		{"no origin", "", http.StatusOK},
+		{"allowed", "http://localhost:7777", http.StatusOK},
+		{"foreign", "http://evil.example", http.StatusForbidden},
+		{"garbage", "::not a url", http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			requireAllowedOriginIfPresent(testAllowlist(), okHandler()).ServeHTTP(w, sameOriginReq("localhost:7777", tc.origin))
+			if w.Code != tc.want {
+				t.Fatalf("status = %d, want %d", w.Code, tc.want)
 			}
 		})
 	}

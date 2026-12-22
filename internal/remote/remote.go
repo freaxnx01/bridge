@@ -58,6 +58,24 @@ func Refresh(ctx context.Context, roots []string, cachePath, metaPath string) ([
 	// Best-effort cache writes: callers already have the fresh repos in `all`;
 	// a write failure must not fail the refresh.
 	_ = forge.WriteRepoCache(cachePath, forge.RepoCache{UpdatedAt: time.Now(), Repos: all})
+	writeRepoMeta(metaPath, roots, all, time.Now())
+	return all, firstErr
+}
+
+// writeRepoMeta rebuilds the metadata cache from the refs this round fetched.
+// Best-effort for the same reason as the repo cache above: the caller already
+// holds the fresh repos, so a cache that cannot be locked, built or written
+// must not fail the refresh.
+func writeRepoMeta(metaPath string, roots []string, refs []forge.RepoRef, now time.Time) {
+	// Serializes against a concurrent clone-time UpsertRepoMeta — nav can have
+	// a clone callback and a refresh in flight at once, and both rewrite the
+	// whole file.
+	lock, err := core.LockRepoMeta(metaPath)
+	if err != nil {
+		return
+	}
+	defer func() { _ = lock.Release() }() // best-effort unlock on exit
+
 	// An unreadable meta cache is not an error here: existing only supplies
 	// fallbacks for repos this round could not reach, so a nil map degrades to
 	// "no fallbacks available" rather than losing the refresh.
@@ -72,11 +90,10 @@ func Refresh(ctx context.Context, roots []string, cachePath, metaPath string) ([
 	// stays global — returns (nil, nil) and yields an empty map with no error.
 	// Writing that would truncate the whole cache to {}. An empty map is only
 	// safe to write when there was nothing to lose.
-	meta, err := buildRepoMeta(roots, all, existing, time.Now())
+	meta, err := buildRepoMeta(roots, refs, existing, now)
 	if err == nil && (len(meta) > 0 || len(existing) == 0) {
 		_ = core.SaveRepoMeta(metaPath, meta)
 	}
-	return all, firstErr
 }
 
 // refIdentity is the case-insensitive forge+owner+name identity used to pair a
@@ -117,7 +134,11 @@ func buildRepoMeta(roots []string, refs []forge.RepoRef, existing map[string]cor
 				}
 				continue
 			}
-			out[key] = mergeRefIntoMeta(prev, ref, now)
+			entry := mergeRefIntoMeta(prev, ref, now)
+			// Only a full refresh stamps refreshed_at — it is what `bridge
+			// doctor` measures the whole cache's age with.
+			entry.RefreshedAt = now.Unix()
+			out[key] = entry
 		}
 	}
 	return out, nil
@@ -134,6 +155,9 @@ func mergeRefIntoMeta(prev core.RepoMeta, ref forge.RepoRef, now time.Time) core
 		DefaultBranch: ref.DefaultBranch,
 		RemoteURL:     ref.SSHURL,
 		FetchedAt:     now.Unix(),
+		// refreshed_at describes the cache, not this entry: it is carried over
+		// untouched so a clone-time upsert cannot claim a full refresh.
+		RefreshedAt: prev.RefreshedAt,
 	}
 	if merged.Description == "" {
 		merged.Description = prev.Description
@@ -148,6 +172,33 @@ func mergeRefIntoMeta(prev core.RepoMeta, ref forge.RepoRef, now time.Time) core
 		merged.RemoteURL = prev.RemoteURL
 	}
 	return merged
+}
+
+// UpsertRepoMeta merges ref into the repo-meta.json entry for the clone at
+// repoPath and writes the file back, leaving every other entry untouched.
+// Used right after a clone, when the ref that discovered the repo is in hand,
+// so a new clone is keyword-searchable before the next full refresh.
+//
+// An unreadable cache is returned as an error and not written: saving a
+// one-entry map over it would drop every other repo's metadata. The whole
+// read-modify-write runs under the cache lock, so a concurrent clone or
+// refresh cannot overwrite the entry with its own view of the file.
+func UpsertRepoMeta(metaPath string, roots []string, repoPath string, ref forge.RepoRef, now time.Time) error {
+	lock, err := core.LockRepoMeta(metaPath)
+	if err != nil {
+		return fmt.Errorf("lock repo meta %s: %w", metaPath, err)
+	}
+	defer func() { _ = lock.Release() }() // best-effort unlock on exit
+	meta, err := core.LoadRepoMeta(metaPath)
+	if err != nil {
+		return fmt.Errorf("load repo meta %s: %w", metaPath, err)
+	}
+	key := core.RepoMetaKey(roots, repoPath)
+	meta[key] = mergeRefIntoMeta(meta[key], ref, now)
+	if err := core.SaveRepoMeta(metaPath, meta); err != nil {
+		return fmt.Errorf("save repo meta %s: %w", metaPath, err)
+	}
+	return nil
 }
 
 // discoverRemoteTargets walks the well-known repos-root layout patterns and
@@ -273,30 +324,46 @@ func GitHubToken(roots []string, owner string) (string, bool) {
 	return "", false
 }
 
-// ForgejoToken resolves the Forgejo token from the (owner-less) git-forgejo
-// .envrc scope across roots, mirroring how fetchTargetRepos resolves it
-// internally. Returns ok=false when no git-forgejo dir is found or the token
-// is empty.
-func ForgejoToken(roots []string) (string, bool) {
+// ForgejoEnv resolves dir's Forgejo token and API base as one pair, from one
+// direnv scope. `direnv exec` passes the process env through, so a base set
+// only on the service (bridge-mcp's EnvironmentFile) still arrives here, with
+// the .envrc winning when it exports one too. When the scope yields no token,
+// both values come from the process env instead — mixing a scoped token with a
+// base from anywhere else is how a self-hosted token reaches a foreign host
+// (#204), so the two are never resolved separately.
+func ForgejoEnv(dir string) (token, api string) {
+	env := envFromDirenv(dir, []string{"FORGEJO_TOKEN", "BRIDGE_FORGEJO_API"})
+	if env["FORGEJO_TOKEN"] == "" {
+		return os.Getenv("FORGEJO_TOKEN"), os.Getenv("BRIDGE_FORGEJO_API")
+	}
+	return env["FORGEJO_TOKEN"], env["BRIDGE_FORGEJO_API"]
+}
+
+// ForgejoCredentials resolves the Forgejo token and its API base from the
+// (owner-less) git-forgejo .envrc scope across roots, mirroring how
+// fetchTargetRepos resolves them internally. The first target with a token
+// decides, even when its scope has no base: borrowing another scope's base
+// would pair the token with a host it was not issued for. Returns ok=false when
+// no git-forgejo dir is found or the token is empty.
+func ForgejoCredentials(roots []string) (token, api string, ok bool) {
 	for _, root := range roots {
 		for _, t := range discoverRemoteTargets(root) {
 			if t.Forge != "forgejo" {
 				continue
 			}
-			tok := envFromDirenv(t.Dir, []string{"FORGEJO_TOKEN"})["FORGEJO_TOKEN"]
-			if tok != "" {
-				return tok, true
+			if tok, base := ForgejoEnv(t.Dir); tok != "" {
+				return tok, base, true
 			}
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 // apiBase resolves a BRIDGE_*_API base URL: the per-forge .envrc value (direnv
 // scope) wins, falling back to the process env. The API base lives next to the
 // token in each forge's .envrc, so reading os.Getenv alone misses it when
-// bridge runs outside that direnv scope (the client then defaults to the wrong
-// public host — e.g. codeberg.org for a self-hosted Forgejo).
+// bridge runs outside that direnv scope and the client then falls back to the
+// forge's public host.
 func apiBase(env map[string]string, name string) string {
 	if v := env[name]; v != "" {
 		return v
@@ -326,12 +393,11 @@ func fetchTargetRepos(ctx context.Context, t remoteTarget) ([]forge.RepoRef, err
 		c := forge.NewGitlabClient(tok, apiBase(env, "BRIDGE_GITLAB_API"))
 		return c.ListRepos(ctx, t.Owner)
 	case "forgejo":
-		env := envFromDirenv(t.Dir, []string{"FORGEJO_TOKEN", "BRIDGE_FORGEJO_API"})
-		tok := env["FORGEJO_TOKEN"]
+		tok, api := ForgejoEnv(t.Dir)
 		if tok == "" {
 			return nil, nil
 		}
-		c := forge.NewForgejoClient(tok, apiBase(env, "BRIDGE_FORGEJO_API"))
+		c := forge.NewForgejoClient(tok, api)
 		return c.ListRepos(ctx, t.Owner)
 	case "ado":
 		env := envFromDirenv(t.Dir, []string{"AZURE_DEVOPS_ORG_URL", "AZURE_DEVOPS_EXT_PAT", "ADO_PAT"})

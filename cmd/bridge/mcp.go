@@ -25,7 +25,6 @@ import (
 	"github.com/freaxnx01/bridge/internal/forge"
 	imcp "github.com/freaxnx01/bridge/internal/mcp"
 	"github.com/freaxnx01/bridge/internal/oauth"
-	"github.com/freaxnx01/bridge/internal/overview"
 	"github.com/freaxnx01/bridge/internal/remote"
 )
 
@@ -275,13 +274,22 @@ func buildMCPDeps() (imcp.Deps, error) {
 		return imcp.Deps{}, fmt.Errorf("open audit log: %w", err)
 	}
 
+	// One caching resolver for both surfaces: wherever a per-owner direnv
+	// scope has a token, cross_forge_status lists issues with the same client
+	// list_issues uses. The overview sees a strict superset of the tools'
+	// forge set, though: it aggregates over envForges() (which adds gitlab) and
+	// wraps the resolver in overviewClientResolver, whose process-env fallback
+	// covers what direnv scopes don't — without it, GitLab repos and
+	// env-configured servers would silently drop out of the overview.
+	resolver := newCachingClientResolver(clientForMCP(roots))
+
 	return imcp.Deps{
 		ReadOnly:         mcpReadOnly || os.Getenv("BRIDGE_MCP_READONLY") == "1",
 		AllowDestructive: mcpAllowDestructive || os.Getenv("BRIDGE_MCP_ALLOW_DESTRUCTIVE") == "1",
 		DefaultOwners:    parseOwners(os.Getenv("BRIDGE_MCP_OWNERS")),
 		PathAllowlist:    parsePathAllowlist(firstNonEmpty(os.Getenv("BRIDGE_MCP_PUT_FILE_ALLOWLIST"), mcpPutFileAllowlist)),
-		ClientFor:        newCachingClientResolver(clientForMCP(roots)),
-		BuildOverview:    buildOverviewSnapshot,
+		ClientFor:        resolver,
+		BuildOverview:    overviewBuilder(envForges(), overviewClientResolver(resolver)),
 		Audit:            auditLogger,
 	}, nil
 }
@@ -365,8 +373,11 @@ func runMCPServe(cmd *cobra.Command, _ []string) error {
 // forgeTokenLookup is the seam for token resolution; production uses the
 // direnv-backed internal/remote functions, tests inject fakes.
 type forgeTokenLookup struct {
-	github  func(roots []string, owner string) (string, bool)
-	forgejo func(roots []string) (string, bool)
+	github func(roots []string, owner string) (string, bool)
+	// forgejo returns the token together with the API base it was resolved
+	// with. The two travel as a pair so the token can never be attached to a
+	// base that came from somewhere else (#204).
+	forgejo func(roots []string) (token, api string, ok bool)
 }
 
 // clientForMCP builds the Deps.ClientFor resolver: per-owner GitHub tokens and
@@ -374,7 +385,7 @@ type forgeTokenLookup struct {
 func clientForMCP(roots []string) func(forgeName, owner string) forge.Client {
 	return clientForMCPWith(roots, forgeTokenLookup{
 		github:  remote.GitHubToken,
-		forgejo: remote.ForgejoToken,
+		forgejo: remote.ForgejoCredentials,
 	})
 }
 
@@ -397,14 +408,23 @@ func clientForMCPWith(roots []string, lookup forgeTokenLookup) func(forgeName, o
 					return lookup.github(roots, owner)
 				})
 		case "forgejo":
-			tok, ok := lookup.forgejo(roots)
+			tok, api, ok := lookup.forgejo(roots)
 			if !ok {
 				return nil
 			}
-			return forge.NewForgejoClient(tok, os.Getenv("BRIDGE_FORGEJO_API")).
+			// A missing base still yields a client: its calls fail naming
+			// BRIDGE_FORGEJO_API, which tells the user more than an
+			// unconfigured-looking nil would.
+			return forge.NewForgejoClient(tok, api).
 				WithTokenRefresh(func() (string, bool) {
 					slog.Info("forge returned 401; re-resolving token", "forge", "forgejo", "owner", owner)
-					return lookup.forgejo(roots)
+					next, nextAPI, ok := lookup.forgejo(roots)
+					if !ok || nextAPI != api {
+						// The .envrc now points at a different instance, so
+						// its token is not ours to replay against this host.
+						return "", false
+					}
+					return next, true
 				})
 		}
 		return nil
@@ -448,16 +468,4 @@ func newCachingClientResolver(resolve func(forgeName, owner string) forge.Client
 		mu.Unlock()
 		return reader
 	}
-}
-
-// buildOverviewSnapshot mirrors serve.go's overview handler wiring.
-func buildOverviewSnapshot(ctx context.Context) (overview.Snapshot, error) {
-	repos := overviewRepos()
-	return overview.Build(ctx, overview.Config{
-		Environment:  os.Getenv("BRIDGE_ENV"),
-		Repos:        repos,
-		IdeasLabDir:  ideasLabDir(),
-		FetchIssues:  func(c context.Context) ([]overview.Issue, error) { return fetchAllOpenIssues(c, repos) },
-		FetchRoadmap: roadmapFetcher(),
-	})
 }

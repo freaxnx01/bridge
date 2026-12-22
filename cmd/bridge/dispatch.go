@@ -207,10 +207,9 @@ func transcriptRoot() string {
 	return filepath.Join(home, ".claude", "projects")
 }
 
-// measureWindowUSD sums the trailing quota window from this host's transcript
-// root and run ledger.
-func measureWindowUSD(ctx context.Context, cfg dispatch.Config, from, to time.Time) (float64, bool) {
-	return dispatchrun.MeasureWindowUSD(ctx, cfg, transcriptRoot(), dispatchLedgerPath(), from, to)
+// measureWindowUSD sums the pipeline spend this host booked since from.
+func measureWindowUSD(from time.Time) (float64, bool) {
+	return dispatchrun.MeasureWindowUSD(dispatchLedgerPath(), from)
 }
 
 // runDispatch runs one tick and journals it. Every exit path of runTick lands
@@ -274,7 +273,7 @@ func runTick(cmd *cobra.Command, rec *dispatch.JournalRecord) error {
 	// every rung window and its shoulder.
 	usedUSD, usedKnown := 0.0, true
 	if timing.RungOn {
-		usedUSD, usedKnown = measureWindowUSD(ctx, cfg, timing.MeasureFrom, now)
+		usedUSD, usedKnown = measureWindowUSD(timing.MeasureFrom)
 	}
 
 	// The window gate stays --auto only, as before: GateNone is the manual
@@ -498,6 +497,10 @@ func applyDecisionsBooked(ctx context.Context, ds []dispatch.Decision, state dis
 	return runs, errors.Join(dispatchErr, ledgerErr, stateErr)
 }
 
+// ledgerRetentionDays is how much run history the ledger keeps. It is set by
+// its longest reader, the cockpit's previous weekly window.
+const ledgerRetentionDays = 15
+
 // recordRuns appends runs to the ledger and trims history outside the window
 // anyone reads.
 //
@@ -518,9 +521,10 @@ func recordRuns(path string, runs []usage.Run, now time.Time) error {
 	for _, r := range runs {
 		ledger.Append(r)
 	}
-	// Only the trailing window is ever summed; a week of history is plenty for
-	// calibration and keeps the file bounded.
-	ledger.Prune(now.AddDate(0, 0, -7))
+	// The budget rung sums only its trailing 5h, but the cockpit's weekly usage
+	// view reads the previous weekly window, which reaches up to 14 days back.
+	// 15 days covers it and still keeps the file small.
+	ledger.Prune(now.AddDate(0, 0, -ledgerRetentionDays))
 	if err := usage.WriteLedger(path, ledger); err != nil {
 		return fmt.Errorf("write usage ledger: %w", err)
 	}
@@ -550,8 +554,8 @@ func setPaused(cmd *cobra.Command, paused bool) error {
 // runDispatchStatus reports the configured caps and local dispatch state.
 // It makes no network call: in-flight PR counts would require a repo fetch,
 // which is out of scope for a v1 status command. The trailing-window usage it
-// reports comes from local sources only (transcripts + the run ledger), which
-// keeps that property intact.
+// reports comes from the local run ledger only, which keeps that property
+// intact.
 func runDispatchStatus(cmd *cobra.Command, _ []string) error {
 	cfg, err := loadDispatchConfig()
 	if err != nil {
@@ -570,7 +574,7 @@ func runDispatchStatus(cmd *cobra.Command, _ []string) error {
 		// the plain trailing window.
 		measureFrom = now.Add(-time.Duration(cfg.Budget.WindowHours * float64(time.Hour)))
 	}
-	usedUSD, usedKnown := measureWindowUSD(context.Background(), cfg, measureFrom, now)
+	usedUSD, usedKnown := measureWindowUSD(measureFrom)
 	budget := dispatch.NewBudgetState(cfg.Budget, timing.RungOn, usedUSD, usedKnown)
 
 	if dispatchJSON {

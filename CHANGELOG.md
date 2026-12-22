@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `bridge doctor` warns when `repo-meta.json` was last refreshed more than 7
+  days ago, or carries no refresh stamps at all. It previously PASSed on any
+  file that merely existed, which is how the frozen cache behind #281 went
+  unnoticed. The age comes from `refreshed_at`, which only a full
+  `bridge list -r --refresh` writes, so a single clone cannot silence the
+  warning for another week. A cache written before this release carries no
+  `refreshed_at` and warns until the next refresh. Still warn-only — a stale
+  cache degrades keyword search but breaks nothing. (#281)
+
+- Cockpit **Stats** area (`#stats`): where this host's Claude subscription went
+  in the current and previous weekly window. API-equivalent cost is broken down
+  by source (interactive / autopilot enrich / pipeline), project, session,
+  model, main vs. subagent, token class, context size and day, with a burn-rate
+  projection to the reset. The window comes from `usage.weekly_reset` in
+  `dispatch.json` (`"Sun 18:00 Europe/Zurich"`, DST-safe); unset or unparseable
+  shows a rolling 7 days with a banner rather than guessing a weekday. With
+  `usage.weekly_budget_usd` set, the page names the day the pace reaches it and
+  warns when that is before the reset. Served by the open, read-only
+  `GET /api/usage/weekly`, memoized for 60s behind a per-file transcript cache.
+  Turns are deduplicated on `(message.id, requestId)`; the dispatch budget rung
+  does not read them (#432). Everything is
+  labelled "this host only" and "API-equivalent", never as the subscription's
+  quota, whose weighting Anthropic does not publish. (#452)
+
 - `bridge mcp serve` / `bridge serve`: **one log line per request** — method,
   tool, forge/owner/repo, duration and outcome (`ok` Info, `tool_error` Warn,
   `transport_error` Error, or Warn when it is a 4xx refused before any tool ran,
@@ -102,6 +126,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `bridge dispatch`: the usage-budget rung counts **pipeline spend only**, the
+  runs in its ledger. Claude Code sessions on the host no longer count, so they
+  can no longer refuse every dispatch with `budget-exhausted`. Config keys and
+  defaults are unchanged. (#432)
+- `bridge dispatch`: the run ledger (`~/.cache/bridge/usage.json`) keeps **15
+  days** of runs instead of 7. The budget rung reads only its trailing 5h and is
+  unaffected; the cockpit's weekly usage view reads the previous weekly window,
+  which reaches up to 14 days back. (#452)
 - `bridge dispatch`: the **attempt cap** counts the run reports of every login
   in `BRIDGE_PIPELINE_BOTS` (unset means `github-actions[bot]` alone, unchanged
   behaviour) instead of a hardcoded `github-actions[bot]`, for the tick, the
@@ -143,10 +175,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- `GET /api/overview` now requires the bearer token (`BRIDGE_API_TOKEN`, `503` when unset) and rejects a foreign `Origin`. Since it resolves per-owner direnv tokens, it can list issue titles and URLs from private repos, and it was the only data route mounted without a guard. Callers other than the cockpit page must now send `Authorization: Bearer <token>` (#324).
 - The pipeline write endpoints (`refresh`, `enrich`, `dispatch`) require an Origin from an explicit allowlist (`localhost`/`127.0.0.1` on the serve port plus `BRIDGE_COCKPIT_ORIGINS`) as well as the bearer token, defending against DNS rebinding and CSRF. They fail closed with `503` when `BRIDGE_API_TOKEN` is unset.
+- Forgejo: removed the silent `codeberg.org` default, which received a self-hosted token when `BRIDGE_FORGEJO_API` was unset. Token and API base are now resolved as a pair, and commands fail when the base is missing. **Codeberg users must now set `BRIDGE_FORGEJO_API=https://codeberg.org`** (#204).
 - `forge.ListRepos` (GitHub, Forgejo, GitLab) now **returns archived repos with `Archived: true`** instead of silently dropping them, so callers decide. The `list_repos` MCP tool, `bridge list -r` (text and `--json`), the `bridge open -r` clone picker and nav's clone-on-select rows filter them explicitly, so all four behave exactly as before. (#292)
 
 ### Fixed
+
+- `bridge dispatch`: the **usage-budget rung no longer counts one API call once
+  per content block**. Claude Code writes a transcript row per content block of
+  an assistant message, each repeating the same `message.usage`, so the rung's
+  interactive sum measured about **twice** the real spend and blocked daytime
+  dispatch at roughly half the configured line. It now reads the same
+  deduplicating scanner the cockpit's Stats area uses — keyed on
+  `(message.id, requestId)`, with id-less rows counted as they stand — so rung
+  and Stats report one number. The defaults (`window_budget_usd` 12.0,
+  `daytime_cap` 0.80) are unchanged placeholders, which moves the line the rung
+  refuses at from about $4.8 of real spend to $9.60; `window_budget_usd: 6.0`
+  restores the old trip point. See "Deduplication changed the unit" in
+  `docs/dispatch.md`. (#456)
+- `bridge dispatch`: the lane gate accepts a trailing YAML comment after
+  `ai-review-ai-merge: true` (`true  # note`), the way YAML itself does, instead
+  of downgrading the repo to `hitl` with `agent.yml lacks ai-review-ai-merge:
+  true`. A commented-out line still opts out, and so does `true#note`, where the
+  missing space before `#` means YAML reads no comment at all (#429).
+- `bridge serve`: `POST /api/capture/idea` and `POST /api/capture/issue` report a
+  repo-discovery failure as **500 `discover repos: …`** instead of swallowing the
+  error and answering **404 `unknown alias`**. The capture closures resolved
+  against an empty repo slice, so a filesystem-walk failure sent the operator
+  looking for a missing alias rather than an unreadable repo root; the target /
+  `owner`+`repo` path blamed the target in the same way. (#244)
+- A repo cloned from the picker, from nav or via `bridge create` is now written
+  to `repo-meta.json` at once, so `bridge open <keyword>` and tab completion
+  find it by topic or description without waiting for the next
+  `bridge list -r --refresh`. Only the full refresh wrote the cache, so a newly
+  cloned repo stayed invisible to keyword lookup until then. The write is
+  best-effort: a cache that cannot be read or written warns on stderr and never
+  fails a clone that succeeded. Both writers — the clone-time update and the
+  full refresh — now hold the cache's write lock while they rewrite it, so a
+  clone that lands during a refresh is no longer silently dropped. (#281)
+- `cross_forge_status` / `GET /api/overview`: issues now load with the per-owner
+  direnv tokens the MCP tools use (they were always empty under `bridge-mcp`),
+  falling back to the process environment (`GH_TOKEN` / `GITLAB_TOKEN` /
+  `FORGEJO_TOKEN`) where direnv has no scope, so GitLab repos and
+  env-configured deployments keep their issues. Repos with no token configured
+  and repos whose listing failed are reported in `IssuesErr` / `IssuesSkipped`
+  (and shown in nav's Overview) instead of vanishing from the ranked list. A
+  fetch where every listing failed degrades the same way — `IssuesSkipped`
+  equals the repo count — so the Inbox and Roadmap tiers still render instead
+  of the whole overview failing (#324).
 
 - `bridge dispatch`: the global and per-repo WIP caps count only open PRs
   opened by a trusted pipeline identity (`BRIDGE_PIPELINE_BOTS`). Hand-written

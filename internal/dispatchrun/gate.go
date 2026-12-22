@@ -23,7 +23,9 @@ const laneGateTTL = 6 * time.Hour
 // line rather than parsing YAML is deliberate: bridge carries no YAML
 // dependency, and agreeing with the pipeline's own check matters more than
 // understanding the document.
-var aiMergeRE = regexp.MustCompile(`(?m)^[^\S\n]*ai-review-ai-merge:[^\S\n]*true[^\S\n]*$`)
+// A trailing YAML comment ("true  # note") is accepted, as YAML itself does;
+// a commented-out line ("# ai-review-ai-merge: true") is not.
+var aiMergeRE = regexp.MustCompile(`(?m)^[^\S\n]*ai-review-ai-merge:[^\S\n]*true(?:[^\S\n]+#[^\n]*)?[^\S\n]*$`)
 
 // agentYAMLOptsIntoAIMerge reports whether a repo's agent.yml wires the
 // ai-merge gate on.

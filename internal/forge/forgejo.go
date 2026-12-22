@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,25 +20,44 @@ type ForgejoClient struct {
 	http    *http.Client
 }
 
+// ErrNoForgejoAPI reports that no Forgejo API base URL is configured. There is
+// deliberately no default: a self-hosted token must never be sent to a host the
+// user did not choose, so a missing base aborts the call instead (#204).
+var ErrNoForgejoAPI = errors.New("no Forgejo API URL: set BRIDGE_FORGEJO_API (e.g. in the git-forgejo .envrc)")
+
+// NewForgejoClient builds a client against baseURL. An empty baseURL yields a
+// client whose every call fails with ErrNoForgejoAPI rather than one pointed at
+// a fallback host.
 func NewForgejoClient(token, baseURL string) *ForgejoClient {
-	if baseURL == "" {
-		baseURL = "https://codeberg.org"
-	}
 	return &ForgejoClient{token: token, baseURL: baseURL, http: &http.Client{Timeout: 15 * time.Second}}
 }
 
 func (c *ForgejoClient) Name() string { return "forgejo" }
 
-// doGet issues an authenticated GET request against path and returns the raw
-// response. Callers are responsible for closing the body and interpreting
-// the status code (get() and GetFile diverge only in what they do with it).
-func (c *ForgejoClient) doGet(ctx context.Context, path string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", c.baseURL+path, nil)
+// newRequest builds an authenticated request against the client's base URL. It
+// is the single place a Forgejo request is constructed, so the no-base-URL
+// guard holds for every verb.
+func (c *ForgejoClient) newRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
+	if c.baseURL == "" {
+		return nil, ErrNoForgejoAPI
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
 	if err != nil {
 		return nil, err
 	}
 	if c.token != "" {
 		req.Header.Set("Authorization", "token "+c.token)
+	}
+	return req, nil
+}
+
+// doGet issues an authenticated GET request against path and returns the raw
+// response. Callers are responsible for closing the body and interpreting
+// the status code (get() and GetFile diverge only in what they do with it).
+func (c *ForgejoClient) doGet(ctx context.Context, path string) (*http.Response, error) {
+	req, err := c.newRequest(ctx, "GET", path, nil)
+	if err != nil {
+		return nil, err
 	}
 	return c.http.Do(req)
 }
@@ -75,9 +95,9 @@ func (c *ForgejoClient) post(ctx context.Context, path string, body, out any) er
 	if err != nil {
 		return err
 	}
-	req, _ := http.NewRequestWithContext(ctx, "POST", c.baseURL+path, bytes.NewReader(buf))
-	if c.token != "" {
-		req.Header.Set("Authorization", "token "+c.token)
+	req, err := c.newRequest(ctx, "POST", path, bytes.NewReader(buf))
+	if err != nil {
+		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
@@ -100,12 +120,9 @@ func (c *ForgejoClient) patch(ctx context.Context, path string, body, out any) e
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, "PATCH", c.baseURL+path, bytes.NewReader(buf))
+	req, err := c.newRequest(ctx, "PATCH", path, bytes.NewReader(buf))
 	if err != nil {
 		return err
-	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "token "+c.token)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
@@ -183,12 +200,9 @@ func (c *ForgejoClient) SetTopics(ctx context.Context, owner, repo string, topic
 		return nil, err
 	}
 	path := fmt.Sprintf("/api/v1/repos/%s/%s/topics", url.PathEscape(owner), url.PathEscape(repo))
-	req, err := http.NewRequestWithContext(ctx, "PUT", c.baseURL+path, bytes.NewReader(buf))
+	req, err := c.newRequest(ctx, "PUT", path, bytes.NewReader(buf))
 	if err != nil {
 		return nil, err
-	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "token "+c.token)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
@@ -470,12 +484,9 @@ func (c *ForgejoClient) PutFile(ctx context.Context, owner, repo, path string, c
 		return "", err
 	}
 	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/contents/%s", url.PathEscape(owner), url.PathEscape(repo), escapePathSegments(path))
-	req, err := http.NewRequestWithContext(ctx, "PUT", c.baseURL+endpoint, bytes.NewReader(buf))
+	req, err := c.newRequest(ctx, "PUT", endpoint, bytes.NewReader(buf))
 	if err != nil {
 		return "", err
-	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "token "+c.token)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)

@@ -6,7 +6,7 @@ package dispatch
 type BudgetState struct {
 	Enabled   bool    // the current window turns the rung on
 	Unknown   bool    // usage could not be measured — refuse everything
-	UsedUSD   float64 // trailing-window consumption, interactive + pipeline
+	UsedUSD   float64 // trailing-window pipeline spend from the run ledger
 	LimitUSD  float64 // WindowBudgetUSD * DaytimeCap
 	PerRunUSD float64 // projected cost of one dispatched run
 }

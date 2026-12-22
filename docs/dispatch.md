@@ -24,13 +24,13 @@ Each tick, dispatch reads open issues from every GitHub repo, applies eligibilit
 
 ## Usage-budget rung
 
-Autonomous dispatch and interactive work (spec writing, `/enrich`, issue triage) draw on the same 5-hour rolling Claude subscription quota. The usage-budget rung reserves headroom for the operator during the day so an unattended run can't eat the window needed for the next spec.
+The usage-budget rung limits how much pipeline spend `bridge dispatch` puts into one 5-hour subscription window.
 
-It measures combined trailing-window consumption from two local sources:
-- **Interactive** — Claude Code transcripts under `~/.claude/projects/**/*.jsonl`, priced by a per-model rate table (four terms: input, output, cache read, cache write).
-- **Pipeline** — a local ledger of runs `bridge dispatch` itself dispatched, each priced at a calibrated `mean_run_cost_usd`.
+It measures one local source: the ledger of runs `bridge dispatch` itself dispatched, each priced at a calibrated `mean_run_cost_usd`. It lives at `~/.cache/bridge/usage.json` and keeps **15 days** of runs: the rung sums only its trailing `window_hours`, but the cockpit's weekly usage view reads the previous weekly window, which reaches up to 14 days back.
 
-The rung runs **ahead of** the nightly/global/per-repo caps in `ApplyCaps` — it protects the operator, not the machine, so once the window is spent nothing else about a candidate matters. The projected cost of a candidate run accumulates within a single tick, so a tick with headroom for two runs cannot slip a third through.
+Claude Code sessions on the dispatch host (interactive work, `/enrich`, autopilot) do **not** count (#432). Counting them kept the rung exhausted all day on a busy host. The rung therefore no longer reserves headroom for the operator, even where both share one subscription.
+
+The rung runs **ahead of** the nightly/global/per-repo caps in `ApplyCaps` — once the window is spent nothing else about a candidate matters. The projected cost of a candidate run accumulates within a single tick, so a tick with headroom for two runs cannot slip a third through.
 
 ### When the rung applies — windows *and* their shoulder
 
@@ -39,7 +39,7 @@ The rung is armed in two situations, both derived from `schedule.windows`:
 - **Inside a `budget_rung: true` window.** The measured span is the plain trailing quota window, `[now - window_hours, now]`.
 - **Inside the `window_hours` immediately before such a window starts** — its *shoulder*. The measured span ends at the coming handover instead: `[window_start - window_hours, now]`.
 
-The shoulder exists because the subscription quota window is **rolling**, not reset at a fixed hour. Spend at 05:00 is still inside the window at 07:00, so an unattended run late in the night hands the operator a window that is already spent — exactly the headroom the rung is meant to reserve. Measuring against the handover means only the spend that *survives* to 07:00 counts, so the early night stays unbounded while the last `window_hours` are budgeted against the operator's morning.
+The shoulder exists because the subscription quota window is **rolling**, not reset at a fixed hour. Spend at 05:00 is still inside the window at 07:00, so an unattended run late in the night carries its spend into the daytime window. Measuring against the handover means only the spend that *survives* to 07:00 counts, so the early night stays unbounded while the last `window_hours` are budgeted as part of the daytime window.
 
 With the default 5h window and a 07:00 day start: a 01:00 run is unguarded (it ages out by 06:00), a 05:00 run is guarded (it is still counted at 07:00).
 
@@ -54,7 +54,7 @@ The defaults tile the whole day, so none of these arise unless you hand-write `s
 - **Splitting the night into two `budget_rung: false` windows doubles the nightly cap.** The counter resets at each window occurrence's own start, so `18:00`–`22:00` plus `22:00`–`07:00` gives `max_dispatches_per_night` twice per night, once per window.
 - **Window order matters when windows overlap.** `InWindow` takes the *first* match, so listing a non-rung window ahead of an overlapping rung window makes the rung window unreachable — and `RungGuard` then rolls forward to the next day's start, leaving the rung off for hours.
 
-**Fail closed.** If usage cannot be measured (unreadable transcripts, a corrupt ledger, or nonsensical budget config), every candidate on an active-rung window is refused with `budget-unknown` — unreadable usage is never treated as zero used.
+**Fail closed.** If usage cannot be measured (a corrupt or unreadable ledger, or nonsensical budget config), every candidate on an active-rung window is refused with `budget-unknown` — unreadable usage is never treated as zero used.
 
 Skip reasons surfaced by `--dry-run` and `--json`:
 - `budget-exhausted <used>/<limit> USD` — the candidate's projected cost would cross the line
@@ -399,6 +399,11 @@ Example with every key:
       "otherepo": 1
     }
   },
+  "usage": {
+    "weekly_reset": "Sun 18:00 Europe/Zurich",
+    "weekly_budget_usd": 0,
+    "context_threshold_tokens": 200000
+  },
   "repo_priority": ["agent-workflow", "ai-instructions", "*", "game-*"],
   "lanes": [
     { "name": "auto", "repos": ["game-*"], "autonomous": true, "dry_run": true,
@@ -412,6 +417,9 @@ Example with every key:
 
 Rates in `budget.pricing` are USD per million tokens; `pricing` overrides the built-in table per model, and omitted models keep their compiled-in defaults.
 
+The `usage` block configures the cockpit's Stats area only (see
+[`cockpit.md`](cockpit.md)). No dispatch rung, limit or schedule reads it.
+
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `schedule.windows` | array of objects | see example above | Spans of the local day dispatch acts in; `from` inclusive, `to` exclusive, `from > to` wraps past midnight; `budget_rung` turns the usage-budget rung on for that window |
@@ -419,7 +427,10 @@ Rates in `budget.pricing` are USD per million tokens; `pricing` overrides the bu
 | `budget.window_budget_usd` | float | 12.0 | Calibrated USD-equivalent cost of a full 5h subscription window — pin this against `/usage` (see "Calibration" below) |
 | `budget.daytime_cap` | float | 0.80 | Fraction of `window_budget_usd` the rung allows before refusing; the remainder is reserved for the operator |
 | `budget.mean_run_cost_usd` | float | 2.0 | Calibrated per-run cost, used both for the ledger and for projecting a candidate's cost |
-| `budget.pricing` | object | {} | Per-model rate overrides (`input`/`output`/`cache_read`/`cache_write`, USD/Mtok); unnamed models keep their built-in defaults |
+| `budget.pricing` | object | {} | Per-model rate overrides (`input`/`output`/`cache_read`/`cache_write`, USD/Mtok); unnamed models keep their built-in defaults; affects the cockpit's Stats view only, the rung prices runs at `mean_run_cost_usd` (#432) |
+| `usage.weekly_reset` | string | `""` | Cockpit Stats only — when the subscription's weekly window restarts, as `<weekday> <HH:MM> <IANA zone>` (e.g. `"Sun 18:00 Europe/Zurich"`). Empty or unparseable shows a rolling 7 days with a banner, and no projection |
+| `usage.weekly_budget_usd` | float | 0 | Cockpit Stats only — your own calibrated API-equivalent figure for a full week. `0` means no budget line and no warning; bridge never invents one, because the real weekly limit is not published |
+| `usage.context_threshold_tokens` | int | 200000 | Cockpit Stats only — context size (input + cache read + cache write) above which a turn counts as heavy |
 | `limits.global_open_prs` | int | 3 | Max open agent PRs across all repos before dispatch is blocked |
 | `limits.per_repo` | int | 1 | Default max open agent PRs per repo (applies to all repos unless overridden) |
 | `limits.max_dispatches_per_night` | int | 5 | Max dispatches per night window to bound unattended spend |
@@ -432,11 +443,13 @@ Rates in `budget.pricing` are USD per million tokens; `pricing` overrides the bu
 
 ## Calibration
 
-`window_budget_usd` and `mean_run_cost_usd` are empirical constants — there is no API reporting the subscription window's remaining headroom, so both are proxies that need pinning against real usage:
+`window_budget_usd` and `mean_run_cost_usd` are empirical constants. There is no API reporting the subscription window's remaining headroom.
 
-1. Run for about a week without enabling the timer (or with it enabled and the rung watched closely).
-2. At a few points across a 5h window, compare `bridge dispatch status` against `/usage` in an interactive session, and adjust `window_budget_usd` so the rung's reported utilization tracks `/usage`.
-3. After a handful of real pipeline runs, compare their `**Cost:**` figures in the run-report comments against `mean_run_cost_usd` and adjust.
+1. Compare the `**Cost:**` figures in recent run-report comments with `mean_run_cost_usd` and adjust.
+2. Set `window_budget_usd` to the pipeline spend you accept per window. The rung refuses at `window_budget_usd × daytime_cap`, so that line divided by `mean_run_cost_usd` is the number of dispatches per window. The defaults (12.0, 0.80, 2.0) allow four.
+3. Change both together: a `mean_run_cost_usd` above the line refuses every dispatch.
+
+Readings noted before #432 included host transcripts and are not comparable.
 
 ## Known approximations
 
@@ -444,7 +457,8 @@ These are inherent to a proxy measurement, not bugs:
 
 - **The rolling 5h window is not aligned to the actual subscription reset.** It is a moving lookback approximating a fixed-boundary quota, so it can be conservative near a real reset.
 - **A run's cost is booked at dispatch time**, though the run burns quota over the following minutes. This errs toward blocking, the safe direction.
-- **Hand-labelled `ai-implement` runs and pipeline retries are not counted** in the ledger — only runs `bridge dispatch` itself applied the label to. The operator doing that by hand is present and aware.
+- **Hand-labelled `ai-implement` runs and pipeline retries are not counted** in the ledger — only runs `bridge dispatch` itself applied the label to. `/gh:implement` is such a hand label.
+- **A run is booked at the estimate, not its real cost.** Real costs can be several times `mean_run_cost_usd`.
 
 ## Dispatch journal
 
@@ -529,7 +543,7 @@ A journal write or prune that fails only logs a `slog.Warn` to `journalctl` ("ca
 - `bridge dispatch now` — Run one dispatch tick immediately, apply decisions (not dry-run). Honors the pause flag only if `--auto` is set; explicit `now` always runs.
 - `bridge dispatch pause` — Stop the dispatcher. Sets a local pause flag that `--auto` checks before each tick. Manual `dispatch now` always runs even when paused.
 - `bridge dispatch resume` — Resume the dispatcher. Clears the local pause flag.
-- `bridge dispatch status` — Show configured caps, dispatches this night, trailing-window usage/limit/utilization, last tick time, and each configured lane's mode/dispatched-this-window count. Makes no network call (in-flight PR counts require a repo fetch, out of scope for v1; usage comes from local transcripts and the local ledger).
+- `bridge dispatch status` — Show configured caps, dispatches this night, trailing-window usage/limit/utilization, last tick time, and each configured lane's mode/dispatched-this-window count. Makes no network call (in-flight PR counts require a repo fetch, out of scope for v1; usage comes from the local run ledger, transcripts do not count since #432).
 
 ### Systemd timer and service
 
