@@ -56,7 +56,7 @@ func TestRunDispatchStatus_HostTranscripts_DoNotCountAgainstBudget(t *testing.T)
 		t.Fatal(err)
 	}
 	var l usage.Ledger
-	l.Append(usage.Run{At: now.Add(-time.Minute), Repo: "bridge", Issue: 432, EstUSD: 2})
+	l.Append(usage.Run{At: now, Repo: "bridge", Issue: 432, EstUSD: 2})
 	if err := usage.WriteLedger(dispatchLedgerPath(), l); err != nil {
 		t.Fatal(err)
 	}
@@ -213,6 +213,12 @@ It measures one local source: the ledger of runs `bridge dispatch` itself dispat
 
 Claude Code sessions on the dispatch host (interactive work, `/enrich`, autopilot) do **not** count (#432). Counting them kept the rung exhausted all day on a busy host. The rung therefore no longer reserves headroom for the operator, even where both share one subscription.
 ```
+
+- [ ] **Step 1b:** In the same file, reword the text that still says the rung protects the operator. The timing rules do not change.
+  - In the paragraph "The rung runs **ahead of**", replace "it protects the operator, not the machine, so once" with "once".
+  - In the paragraph "The shoulder exists because", replace "hands the operator a window that is already spent — exactly the headroom the rung is meant to reserve." with "carries its spend into the daytime window." and replace "are budgeted against the operator's morning." with "are budgeted as part of the daytime window."
+
+- [ ] **Step 1c:** In the same file, in the `budget.pricing` row of the config table, append to the description: "; affects the cockpit's Stats view only, the rung prices runs at `mean_run_cost_usd` (#432)".
 
 - [ ] **Step 2:** In the same file, in "**Fail closed.**", replace `(unreadable transcripts, a corrupt ledger, or nonsensical budget config)` with `(a corrupt or unreadable ledger, or nonsensical budget config)`.
 
