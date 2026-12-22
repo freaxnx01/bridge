@@ -206,7 +206,7 @@ func previewTick(ctx context.Context, repos []dispatch.RepoInput) (dispatch.Tick
 
 	now := time.Now()
 	gate := resolveGate(ctx, repos, cfg.Lanes, now)
-	usedUSD, usedKnown := previewBudget(ctx, cfg, dispatch.NextActingInstant(cfg, now), now)
+	usedUSD, usedKnown := previewBudget(cfg, dispatch.NextActingInstant(cfg, now), now)
 	return dispatch.Evaluate(dispatch.TickInput{
 		Repos: repos, Config: cfg, State: state, Gate: gate,
 		UsedUSD: usedUSD, UsedKnown: usedKnown, Now: now, Mode: dispatch.GateNextWindow,
@@ -217,7 +217,7 @@ func previewTick(ctx context.Context, repos []dispatch.RepoInput) (dispatch.Tick
 // Usage can only be read up to now, so a rung guarding a window that has not
 // started yet falls back to the plain trailing window — the same reading
 // `dispatch status` gives outside a guarded moment.
-func previewBudget(ctx context.Context, cfg dispatch.Config, at, now time.Time) (float64, bool) {
+func previewBudget(cfg dispatch.Config, at, now time.Time) (float64, bool) {
 	timing := dispatch.ResolveTiming(cfg, at)
 	if !timing.RungOn {
 		return 0, true
@@ -226,7 +226,7 @@ func previewBudget(ctx context.Context, cfg dispatch.Config, at, now time.Time) 
 	if from.After(now) {
 		from = now.Add(-time.Duration(cfg.Budget.WindowHours * float64(time.Hour)))
 	}
-	return measureWindowUSD(ctx, cfg, from, now)
+	return measureWindowUSD(from)
 }
 
 // pipelineHandler builds the Pipeline API on top of a running collector. ctx is

@@ -924,3 +924,41 @@ func TestRunDispatch_FullPipeline_SkipsIssueAtAttemptCap(t *testing.T) {
 		t.Errorf("output = %q, want a SKIP (attempt cap 2/2) row", out.String())
 	}
 }
+
+func TestRunDispatchStatus_HostTranscripts_DoNotCountAgainstBudget(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	projects := t.TempDir()
+	t.Setenv("BRIDGE_CLAUDE_PROJECTS", projects)
+	now := time.Now().UTC()
+
+	// An interactive turn worth 75 USD: 1M opus output tokens.
+	line := `{"type":"assistant","timestamp":"` + now.Add(-time.Hour).Format(time.RFC3339) +
+		`","message":{"model":"claude-opus-4-7","usage":{"input_tokens":0,"output_tokens":1000000,` +
+		`"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}` + "\n"
+	if err := os.MkdirAll(filepath.Join(projects, "proj"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projects, "proj", "a.jsonl"), []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(dispatchLedgerPath()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var l usage.Ledger
+	l.Append(usage.Run{At: now, Repo: "bridge", Issue: 432, EstUSD: 2})
+	if err := usage.WriteLedger(dispatchLedgerPath(), l); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&buf)
+	if err := runDispatchStatus(cmd, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if out := buf.String(); !strings.Contains(out, "used $2.00 of $9.60") {
+		t.Errorf("only the dispatched run may count:\n%s", out)
+	}
+}
