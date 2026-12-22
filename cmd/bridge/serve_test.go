@@ -66,8 +66,9 @@ func TestRequireBearer_CorrectToken_PassesThrough(t *testing.T) {
 	}
 }
 
-// toolsMux mirrors the /api/tools/ wiring in runServe so the bearer guard
-// is exercised by tests without spinning up the whole HTTP server.
+// toolsMux is the bearer half of the /api/tools/ guard on its own, so these
+// two tests stay about the token and not about the rest of the chain. The
+// route as runServe mounts it is driven by TestAPIRoutes_DataRoutesNeedTheToken.
 func toolsMux(token string) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/api/tools/", requireBearer(token, imcp.RESTHandler(imcp.Deps{})))
