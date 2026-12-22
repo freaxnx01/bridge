@@ -17,7 +17,7 @@ The chain is the one #501 introduced for `/api/overview`:
 ## Correction to the issue
 
 `/api/tools/` does **not** serve `cross_forge_status` or `list_issues`:
-`internal/mcp/rest.go:74-97` routes only `read_file`, `list_tree`,
+`internal/mcp/rest.go:82-101` routes only `read_file`, `list_tree`,
 `search_code` and `put_file`, and answers `404` for anything else. What it does
 serve without a token is **source code** of private repos, which is worse. The
 guard covers the whole prefix, so the issue's `cross_forge_status` test still
@@ -27,7 +27,7 @@ holds (`503` before routing) and keeps holding if the tool is added later.
 
 | Route | Mounted at | Private data | Today | After |
 |---|---|---|---|---|
-| `GET /api/overview` | `serve.go:142` | issue titles, URLs | guarded (#501) | unchanged |
+| `GET /api/overview` | `serve.go:144` | issue titles, URLs | guarded (#501) | unchanged |
 | `/api/tools/` | `serve.go:205` | source code, file trees | bearer only if token set | guarded |
 | `GET /api/repos`, `POST /api/repos` | `serve.go:199` | private repo names, descriptions, topics | open (POST creates a repo) | guarded |
 | `GET /api/repos/{owner}/{name}` | `serve.go:198` | issue titles, URLs | open | guarded |
@@ -41,7 +41,7 @@ holds (`503` before routing) and keeps holding if the tool is added later.
 | `GET /api/inbox/diff` | `serve.go:391` | source code | token + bearer | unchanged |
 | `GET /api/dispatch/…` | `serve.go:245` | issue titles, repo names (`internal/dispatch/journal.go:94-99`) | open | guarded |
 | `GET /api/usage/weekly` | `serve.go:409` | project and worktree names, session IDs | open | guarded |
-| `GET /api/events` | `internal/web/server.go:30` | none: event type only, every `Broadcast` has nil data | open | stays open |
+| `GET /api/events` | `internal/web/server.go` | none: event type only, every `Broadcast` has nil data | open | stays open |
 | `/` (SPA assets) | `internal/web/server.go` | none | open | stays open |
 
 ## Approaches
@@ -116,7 +116,9 @@ localhost binding, no change to the write guards.
   (`internal/agentview/agentview.go:17-25`) name private repos and work. The
   cockpit does not call it.
 - **A6** [med] `/api/capture/*` is guarded too, although it is a write and the
-  issue speaks of read routes. It returns a private repo's issue
+  issue speaks of read routes. Left open, the issue's first criterion ("no HTTP route returns issue data
+  from private repos to an unauthenticated caller") would not hold: it returns
+  a private repo's issue
   (`internal/api/capture.go:80-99`) and is an unauthenticated write today when
   no token is set. FlowHub already needs the token for it when one is set.
 - **A7** [med] The cockpit does not open the token dialog on its own; it shows
