@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/freaxnx01/bridge/internal/api"
 	"github.com/freaxnx01/bridge/internal/cockpit"
+	"github.com/freaxnx01/bridge/internal/core"
 	"github.com/freaxnx01/bridge/internal/dispatch"
 	imcp "github.com/freaxnx01/bridge/internal/mcp"
 	"github.com/freaxnx01/bridge/internal/usage"
@@ -388,5 +390,54 @@ func TestUsageRoutes_MountedAndOpen(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), `"thisHostOnly":true`) {
 		t.Errorf("body is not the weekly usage payload: %s", w.Body)
+	}
+}
+
+// A repo-discovery failure must reach the operator as a 500 naming the
+// discovery, on both capture endpoints and both resolution paths — never as a
+// 404 for an alias that may well exist.
+func TestNewCaptureHandler_DiscoveryFails_500NotUnknownAlias(t *testing.T) {
+	failing := func() ([]core.Repo, error) { return nil, errors.New("walk /repos: permission denied") }
+	cases := []struct{ name, path, body string }{
+		{"idea alias", "/api/capture/idea", `{"alias":"br","text":"x"}`},
+		{"idea target", "/api/capture/idea", `{"target":"bridge","text":"x"}`},
+		{"issue alias", "/api/capture/issue", `{"alias":"br","title":"x"}`},
+		{"issue owner+repo", "/api/capture/issue", `{"owner":"freaxnx01","repo":"bridge","title":"x"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			notified := 0
+			h := newCaptureHandler(failing, func(string, any) { notified++ })
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != http.StatusInternalServerError {
+				t.Fatalf("status = %d, want 500; body %s", w.Code, w.Body)
+			}
+			if !strings.Contains(w.Body.String(), "discover repos") ||
+				!strings.Contains(w.Body.String(), "permission denied") {
+				t.Errorf("body = %s, want the wrapped discovery error", w.Body)
+			}
+			if strings.Contains(w.Body.String(), "unknown alias") {
+				t.Errorf("body = %s, discovery failure reported as unknown alias", w.Body)
+			}
+			if notified != 0 {
+				t.Errorf("notify called %d times on failure, want 0", notified)
+			}
+		})
+	}
+}
+
+// The 404 for a genuinely unknown alias stays a 404 when discovery succeeds.
+func TestNewCaptureHandler_DiscoveryOK_UnknownAliasStill404(t *testing.T) {
+	ok := func() ([]core.Repo, error) {
+		return []core.Repo{{Owner: "o", Name: "n", Forge: "github"}}, nil
+	}
+	h := newCaptureHandler(ok, func(string, any) {})
+	req := httptest.NewRequest(http.MethodPost, "/api/capture/issue", strings.NewReader(`{"alias":"nope","title":"x"}`))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404; body %s", w.Code, w.Body)
 	}
 }
