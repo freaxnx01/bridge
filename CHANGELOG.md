@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Per-instance **repo scope** for `bridge serve`:
+  `~/.config/bridge-serve/repos.json` holds `{"scope": {"exclude": [...],
+  "include": [...]}}` with `path.Match` globs over `forge:owner/name` keys. A
+  repo is in scope unless an `exclude` matches it and no `include` does; no
+  file means every repo is in scope, as before. Out-of-scope repos are dropped
+  before the collector's per-repo fan-out, so they cost **no forge call at
+  all**, and they vanish from `/api/pipeline`, `/api/inbox`, `/api/repos` and
+  from the board's sessions — including sessions in a hidden clone's
+  `.worktrees/`. The write endpoints refuse them with the existing `409`. The
+  file is re-read on every collect, so an edit takes effect within one runs
+  tick. Never silent: the header shows "N repos hidden by scope" with the
+  patterns as tooltip, `/api/pipeline` carries `scopeHidden`, and a malformed
+  file keeps the last good scope and shows under `errors` with source `scope`.
+  The Dispatcher area hides its out-of-scope journal entries behind a
+  revealable note (`?scope=all`) rather than dropping them, because
+  `dispatch.json` — not this scope — owns the dispatcher's repo set. (#414)
+
 - `bridge doctor` warns when `repo-meta.json` was last refreshed more than 7
   days ago, or carries no refresh stamps at all. It previously PASSed on any
   file that merely existed, which is how the frozen cache behind #281 went
