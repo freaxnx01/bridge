@@ -11,16 +11,26 @@
   let selectedIssue = $state(null); // { repo, issue } | null
   let tick = $state(null);
   let tickError = $state(null);
+  // The dispatcher acts on the repo set in dispatch.json, not on this
+  // instance's cockpit scope, so its entries for hidden repos are revealable
+  // rather than dropped. Component state: a reveal is a glance, not a setting.
+  let showAll = $state(false);
 
   onMount(() => refresh());
 
   async function refresh() {
     loadError = null;
     try {
-      history = await loadHistory(days);
+      history = await loadHistory(days, showAll);
     } catch (err) {
       loadError = err.message || 'could not read the dispatch history';
     }
+  }
+
+  async function toggleScope() {
+    showAll = !showAll;
+    await refresh();
+    if (tick) await openTick(tick);
   }
 
   async function pickPeriod(next) {
@@ -55,7 +65,7 @@
   async function openTick(header) {
     tickError = null;
     try {
-      tick = await loadTick(header.at);
+      tick = await loadTick(header.at, showAll);
     } catch (err) {
       tick = null;
       tickError = err.message || 'could not read that tick';
@@ -95,6 +105,13 @@
       </button>
     {/if}
   </div>
+
+  {#if history?.scopeHidden > 0}
+    <p class="scope-note" role="note">
+      <span>{history.scopeHidden} entries from repos outside this instance's scope</span>
+      <button type="button" class="link" onclick={toggleScope}>{showAll ? 'hide' : 'show'}</button>
+    </p>
+  {/if}
 
   {#if loadError}
     <p class="error" role="alert">{loadError}</p>
@@ -175,6 +192,13 @@
   }
   .label {
     opacity: 0.7;
+  }
+  .scope-note {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0.4rem 0;
+    opacity: 0.8;
   }
   .period.active {
     font-weight: 700;
