@@ -184,6 +184,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of downgrading the repo to `hitl` with `agent.yml lacks ai-review-ai-merge:
   true`. A commented-out line still opts out, and so does `true#note`, where the
   missing space before `#` means YAML reads no comment at all (#429).
+- `bridge serve`: `POST /api/capture/idea` and `POST /api/capture/issue` report a
+  repo-discovery failure as **500 `discover repos: …`** instead of swallowing the
+  error and answering **404 `unknown alias`**. The capture closures resolved
+  against an empty repo slice, so a filesystem-walk failure sent the operator
+  looking for a missing alias rather than an unreadable repo root; the target /
+  `owner`+`repo` path blamed the target in the same way. (#244)
 
 - `bridge dispatch`: the global and per-repo WIP caps count only open PRs
   opened by a trusted pipeline identity (`BRIDGE_PIPELINE_BOTS`). Hand-written

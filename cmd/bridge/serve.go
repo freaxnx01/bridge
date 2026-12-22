@@ -167,53 +167,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		Notify: notify,
 	}
 
-	captureH := &api.CaptureHandler{
-		Idea: func(c context.Context, p api.IdeaParams) (string, error) {
-			repos, _ := reposWithMeta()
-			var tgt capture.Target
-			if p.Alias != "" {
-				r, err := core.ResolveAlias(p.Alias, repos)
-				if err != nil {
-					return "", err // ErrAliasNotFound / ErrAliasAmbiguous → mapped by the handler
-				}
-				tgt = capture.Target{Owner: r.Owner, Repo: r.Name}
-			} else {
-				resolved, err := resolveCaptureTarget(p.Target, os.Getenv("BRIDGE_IDEAS_LAB_REPO"), repos)
-				if err != nil {
-					return "", err
-				}
-				tgt = resolved
-			}
-			tok, ok := remote.GitHubToken(reposRoots(), tgt.Owner)
-			if !ok {
-				return "", fmt.Errorf("no github token for owner %q", tgt.Owner)
-			}
-			return capture.CaptureIdea(c, forge.NewGithubClient(tok, os.Getenv("BRIDGE_GITHUB_API")), tgt, p.Text, time.Now())
-		},
-		Issue: func(c context.Context, p api.IssueParams) (forge.Issue, error) {
-			repos, _ := reposWithMeta()
-			var owner, repo, forgeName string
-			if p.Alias != "" {
-				r, err := core.ResolveAlias(p.Alias, repos)
-				if err != nil {
-					return forge.Issue{}, err // ErrAliasNotFound / ErrAliasAmbiguous → mapped by the handler
-				}
-				owner, repo, forgeName = r.Owner, r.Name, r.Forge
-			} else {
-				tgt, err := resolveIssueTarget(p.Owner+"/"+p.Repo, repos)
-				if err != nil {
-					return forge.Issue{}, err
-				}
-				owner, repo, forgeName = tgt.Owner, tgt.Repo, tgt.Forge
-			}
-			creator, err := issueCreatorFor(forgeName, owner)
-			if err != nil {
-				return forge.Issue{}, err
-			}
-			return capture.CaptureIssue(c, creator, owner, repo, p.Title, p.Body)
-		},
-		Notify: notify,
-	}
+	captureH := newCaptureHandler(reposWithMeta, notify)
 
 	agentsH := &api.AgentsHandler{
 		List: func(ctx context.Context) ([]agentview.Session, error) {
@@ -328,6 +282,71 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	return nil
+}
+
+// newCaptureHandler wires POST /api/capture/idea and /api/capture/issue to
+// repo discovery and the forge. discover is injected so the discovery failure
+// path is testable without a filesystem.
+//
+// Both closures check the discovery error before resolving anything: with it
+// discarded, an empty repo slice made `core.ResolveAlias` answer
+// ErrAliasNotFound — a 404 "unknown alias" for an alias that may well exist —
+// and the target path blamed the target instead. Wrapped, it falls through
+// writeCaptureError's default branch to a 500 naming the real failure.
+func newCaptureHandler(discover func() ([]core.Repo, error), notify func(eventType string, data any)) *api.CaptureHandler {
+	return &api.CaptureHandler{
+		Idea: func(c context.Context, p api.IdeaParams) (string, error) {
+			repos, err := discover()
+			if err != nil {
+				return "", fmt.Errorf("discover repos: %w", err)
+			}
+			var tgt capture.Target
+			if p.Alias != "" {
+				r, err := core.ResolveAlias(p.Alias, repos)
+				if err != nil {
+					return "", err // ErrAliasNotFound / ErrAliasAmbiguous → mapped by the handler
+				}
+				tgt = capture.Target{Owner: r.Owner, Repo: r.Name}
+			} else {
+				resolved, err := resolveCaptureTarget(p.Target, os.Getenv("BRIDGE_IDEAS_LAB_REPO"), repos)
+				if err != nil {
+					return "", err
+				}
+				tgt = resolved
+			}
+			tok, ok := remote.GitHubToken(reposRoots(), tgt.Owner)
+			if !ok {
+				return "", fmt.Errorf("no github token for owner %q", tgt.Owner)
+			}
+			return capture.CaptureIdea(c, forge.NewGithubClient(tok, os.Getenv("BRIDGE_GITHUB_API")), tgt, p.Text, time.Now())
+		},
+		Issue: func(c context.Context, p api.IssueParams) (forge.Issue, error) {
+			repos, err := discover()
+			if err != nil {
+				return forge.Issue{}, fmt.Errorf("discover repos: %w", err)
+			}
+			var owner, repo, forgeName string
+			if p.Alias != "" {
+				r, err := core.ResolveAlias(p.Alias, repos)
+				if err != nil {
+					return forge.Issue{}, err // ErrAliasNotFound / ErrAliasAmbiguous → mapped by the handler
+				}
+				owner, repo, forgeName = r.Owner, r.Name, r.Forge
+			} else {
+				tgt, err := resolveIssueTarget(p.Owner+"/"+p.Repo, repos)
+				if err != nil {
+					return forge.Issue{}, err
+				}
+				owner, repo, forgeName = tgt.Owner, tgt.Repo, tgt.Forge
+			}
+			creator, err := issueCreatorFor(forgeName, owner)
+			if err != nil {
+				return forge.Issue{}, err
+			}
+			return capture.CaptureIssue(c, creator, owner, repo, p.Title, p.Body)
+		},
+		Notify: notify,
+	}
 }
 
 // diffCacheSize is how many pull-request diffs the cockpit keeps in memory.
