@@ -441,3 +441,61 @@ func TestNewCaptureHandler_DiscoveryOK_UnknownAliasStill404(t *testing.T) {
 		t.Fatalf("status = %d, want 404; body %s", w.Code, w.Body)
 	}
 }
+
+// TestOverviewRoute_GuardedLikeTheDataRoutes pins the /api/overview guard: it
+// resolves per-owner forge tokens, so it can return issue titles from private
+// repos and must not be readable without the bearer. A browser sends no Origin
+// on a same-origin GET, so a missing Origin passes; a foreign one does not.
+func TestOverviewRoute_GuardedLikeTheDataRoutes(t *testing.T) {
+	cases := []struct {
+		name, token, origin, auth string
+		want                      int
+	}{
+		{"no token configured", "", "", "", http.StatusServiceUnavailable},
+		{"no bearer", "secret", "", "", http.StatusUnauthorized},
+		{"wrong bearer", "secret", "", "Bearer nope", http.StatusUnauthorized},
+		{"cross-origin without bearer", "secret", "http://evil.example", "", http.StatusUnauthorized},
+		{"foreign origin", "secret", "http://evil.example", "Bearer secret", http.StatusForbidden},
+		{"bearer, same-origin GET without Origin", "secret", "", "Bearer secret", http.StatusOK},
+		{"bearer, allowed origin", "secret", "http://localhost:7777", "Bearer secret", http.StatusOK},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			registerOverviewRoute(mux, okHandler(), tc.token, testAllowlist())
+			req := httptest.NewRequest(http.MethodGet, "http://localhost:7777/api/overview", nil)
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			if tc.auth != "" {
+				req.Header.Set("Authorization", tc.auth)
+			}
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, req)
+			if w.Code != tc.want {
+				t.Fatalf("status = %d, want %d (%s)", w.Code, tc.want, w.Body)
+			}
+		})
+	}
+}
+
+func TestRequireAllowedOriginIfPresent(t *testing.T) {
+	cases := []struct {
+		name, origin string
+		want         int
+	}{
+		{"no origin", "", http.StatusOK},
+		{"allowed", "http://localhost:7777", http.StatusOK},
+		{"foreign", "http://evil.example", http.StatusForbidden},
+		{"garbage", "::not a url", http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			requireAllowedOriginIfPresent(testAllowlist(), okHandler()).ServeHTTP(w, sameOriginReq("localhost:7777", tc.origin))
+			if w.Code != tc.want {
+				t.Fatalf("status = %d, want %d", w.Code, tc.want)
+			}
+		})
+	}
+}
