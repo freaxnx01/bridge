@@ -214,9 +214,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FORGEJO_TOKEN`) where direnv has no scope, so GitLab repos and
   env-configured deployments keep their issues. Repos with no token configured
   and repos whose listing failed are reported in `IssuesErr` / `IssuesSkipped`
-  (and shown in nav's Overview) instead of vanishing from the ranked list; only
-  a fetch where every repo that had a client failed returns an error rather than
-  an empty overview (#324).
+  (and shown in nav's Overview) instead of vanishing from the ranked list. A
+  fetch where every listing failed degrades the same way — `IssuesSkipped`
+  equals the repo count — so the Inbox and Roadmap tiers still render instead
+  of the whole overview failing (#324).
 
 - `bridge dispatch`: the global and per-repo WIP caps count only open PRs
   opened by a trusted pipeline identity (`BRIDGE_PIPELINE_BOTS`). Hand-written

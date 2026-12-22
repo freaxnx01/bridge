@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -147,13 +146,13 @@ func overviewClientResolver(primary func(forgeName, owner string) imcp.ForgeRead
 
 // issueFetchTally records why repos are missing from an issue fetch. A repo
 // the resolver has no client for is a *configuration* gap (skipped), a repo
-// whose listing errored is a failure — only failures can abort the overview.
+// whose listing errored is a failure. Neither aborts the overview: both are
+// reported through partialErr, so the forge-free tiers always survive.
 type issueFetchTally struct {
 	listed       int    // repos a client listed successfully
 	failed       int    // listings that returned an error
 	unconfigured int    // repos on a served forge with no client configured
 	firstMissing string // first repo missing from the result, either cause
-	firstFailure string // first repo whose listing errored
 }
 
 // skip records a repo the resolver has no client for.
@@ -165,11 +164,7 @@ func (t *issueFetchTally) skip(r core.Repo) {
 // fail records a repo whose listing returned err.
 func (t *issueFetchTally) fail(r core.Repo, err error) {
 	t.failed++
-	reason := repoReason(r, err.Error())
-	t.noteMissing(reason)
-	if t.firstFailure == "" {
-		t.firstFailure = reason
-	}
+	t.noteMissing(repoReason(r, err.Error()))
 }
 
 func (t *issueFetchTally) noteMissing(reason string) {
@@ -178,19 +173,9 @@ func (t *issueFetchTally) noteMissing(reason string) {
 	}
 }
 
-// abortErr returns the error that must abort the build — every repo that had a
-// client failed to list, so the result is empty for a reason worth surfacing —
-// or nil when what did load is worth keeping. Unconfigured repos never abort:
-// an overview with no forge access at all still has its Inbox and Roadmap tiers.
-func (t issueFetchTally) abortErr() error {
-	attempted := t.listed + t.failed
-	if t.failed == 0 || t.failed < attempted {
-		return nil
-	}
-	return fmt.Errorf("all %d repos failed to list issues; first: %s", attempted, t.firstFailure)
-}
-
 // partialErr reports the repos missing from the result, or nil when none are.
+// When every repo is missing, Failed equals Attempted: the issue tier is empty
+// for a reason worth surfacing, but the Inbox and Roadmap tiers still render.
 func (t issueFetchTally) partialErr() *overview.PartialIssuesError {
 	missing := t.failed + t.unconfigured
 	if missing == 0 {
@@ -207,9 +192,8 @@ func repoReason(r core.Repo, reason string) string {
 // serves, adapting forge.Issue to overview.Issue. Repos on other forges are
 // skipped silently. Repos the resolver has no client for, and repos whose
 // listing fails, are reported with an *overview.PartialIssuesError alongside
-// the issues that did load, so overview.Build degrades. Only a fetch where
-// every repo that had a client failed returns a plain error, aborting the build
-// rather than reporting an empty success.
+// the issues that did load, so overview.Build degrades — even when every
+// listing failed, in which case Failed equals Attempted.
 func fetchAllOpenIssues(ctx context.Context, repos []core.Repo, forges map[string]bool, resolve func(forgeName, owner string) imcp.ForgeReader) ([]overview.Issue, error) {
 	var (
 		out   []overview.Issue
@@ -241,9 +225,6 @@ func fetchAllOpenIssues(ctx context.Context, repos []core.Repo, forges map[strin
 		}
 	}
 
-	if err := tally.abortErr(); err != nil {
-		return nil, err
-	}
 	if partial := tally.partialErr(); partial != nil {
 		return out, partial
 	}

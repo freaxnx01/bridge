@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/freaxnx01/bridge/internal/api"
 	"github.com/freaxnx01/bridge/internal/core"
 	"github.com/freaxnx01/bridge/internal/forge"
 	imcp "github.com/freaxnx01/bridge/internal/mcp"
@@ -85,7 +87,6 @@ func TestFetchAllOpenIssues(t *testing.T) {
 		readers     map[string]imcp.ForgeReader // by owner; missing => nil client
 		wantTitles  []string
 		wantPartial *overview.PartialIssuesError // nil => no partial error
-		wantAllFail bool
 	}{
 		{name: "zero repos"},
 		{name: "unsupported forge skipped", repos: []core.Repo{{Forge: "ado", Owner: "p", Name: "x"}}},
@@ -130,18 +131,19 @@ func TestFetchAllOpenIssues(t *testing.T) {
 			wantPartial: &overview.PartialIssuesError{Attempted: 2, Failed: 2, First: "github/o/a: no client configured"},
 		},
 		{
-			name:        "every listing fails",
+			// Every listing failing degrades like any other partial fetch: the
+			// error says the tier is empty for a reason, and Build keeps the
+			// forge-free tiers instead of discarding the whole snapshot.
+			name:        "every listing fails degrades instead of aborting",
 			repos:       []core.Repo{gh("e", "b"), gh("e", "c")},
 			readers:     map[string]imcp.ForgeReader{"e": bad},
-			wantAllFail: true,
+			wantPartial: &overview.PartialIssuesError{Attempted: 2, Failed: 2, First: "github/e/b: boom"},
 		},
 		{
-			// Unconfigured repos don't count as attempts, so the two failures are
-			// still "all of them" and the build aborts.
 			name:        "every listing fails beside an unconfigured repo",
 			repos:       []core.Repo{gh("e", "b"), gh("e", "c"), gh("none", "z")},
 			readers:     map[string]imcp.ForgeReader{"e": bad},
-			wantAllFail: true,
+			wantPartial: &overview.PartialIssuesError{Attempted: 3, Failed: 3, First: "github/e/b: boom"},
 		},
 	}
 
@@ -155,21 +157,6 @@ func TestFetchAllOpenIssues(t *testing.T) {
 
 			var partial *overview.PartialIssuesError
 			switch {
-			case tt.wantAllFail:
-				if err == nil {
-					t.Fatalf("err = nil, want an all-failed error")
-				}
-				if errors.As(err, &partial) {
-					t.Errorf("err is a PartialIssuesError (%v), want a plain error so Build aborts", err)
-				}
-				if issues != nil {
-					t.Errorf("issues = %+v, want nil", issues)
-				}
-				const wantPrefix = "all 2 repos failed to list issues"
-				if got := err.Error(); len(got) < len(wantPrefix) || got[:len(wantPrefix)] != wantPrefix {
-					t.Errorf("err = %q, want prefix %q", got, wantPrefix)
-				}
-				return
 			case tt.wantPartial != nil:
 				if !errors.As(err, &partial) {
 					t.Fatalf("err = %v, want a *PartialIssuesError", err)
@@ -299,5 +286,48 @@ func TestBuildMCPDeps_Overview_SeesGitLabViaProcessEnv(t *testing.T) {
 	// The github repo has neither a direnv scope nor GH_TOKEN: a skip, not an abort.
 	if snap.IssuesSkipped != 1 || !strings.Contains(snap.IssuesErr, "github/o/a") {
 		t.Errorf("IssuesSkipped = %d, IssuesErr = %q, want the unconfigured github repo recorded", snap.IssuesSkipped, snap.IssuesErr)
+	}
+}
+
+// TestOverview_EveryListingFails_KeepsInboxAndRoadmap drives the whole path
+// /api/overview and cross_forge_status share: when every repo's listing fails,
+// the snapshot still carries its forge-free tiers and names the failure, and
+// the endpoint answers 200 rather than 500.
+func TestOverview_EveryListingFails_KeepsInboxAndRoadmap(t *testing.T) {
+	ideas := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ideas, "idea.md"), []byte("# An idea\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repos := []core.Repo{{Forge: "github", Owner: "e", Name: "b"}, {Forge: "github", Owner: "e", Name: "c"}}
+	bad := &fakeIssueReader{errs: map[string]error{"b": errors.New("boom"), "c": errors.New("boom")}}
+	build := func(ctx context.Context) (overview.Snapshot, error) {
+		return overview.Build(ctx, overview.Config{
+			IdeasLabDir: ideas,
+			FetchIssues: func(c context.Context) ([]overview.Issue, error) {
+				return fetchAllOpenIssues(c, repos, envForges, resolverFrom(map[string]imcp.ForgeReader{"e": bad}))
+			},
+			FetchRoadmap: func(context.Context) ([]overview.RoadmapItem, error) {
+				return []overview.RoadmapItem{{Repo: "o/r", Title: "board item", Status: "Todo"}}, nil
+			},
+		})
+	}
+
+	rec := httptest.NewRecorder()
+	(&api.OverviewHandler{Build: build}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/overview", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s; want 200", rec.Code, rec.Body)
+	}
+	var snap overview.Snapshot
+	if err := json.Unmarshal(rec.Body.Bytes(), &snap); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(snap.Inbox) != 1 || snap.Inbox[0].Title != "An idea" {
+		t.Errorf("Inbox = %+v, want the ideas-lab capture", snap.Inbox)
+	}
+	if len(snap.Roadmap) != 1 || snap.Roadmap[0].Title != "board item" {
+		t.Errorf("Roadmap = %+v, want the board item", snap.Roadmap)
+	}
+	if snap.IssuesSkipped != 2 || !strings.Contains(snap.IssuesErr, "2 of 2 repos") {
+		t.Errorf("IssuesSkipped = %d, IssuesErr = %q, want every repo recorded as missing", snap.IssuesSkipped, snap.IssuesErr)
 	}
 }
