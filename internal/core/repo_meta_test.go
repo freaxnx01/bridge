@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestLoadRepoMetaMissing(t *testing.T) {
@@ -141,5 +142,38 @@ func TestSaveRepoMeta_WrittenFileFeedsMergeRepoMeta(t *testing.T) {
 	}
 	if len(out[0].Topics) != 1 || out[0].Topics[0] != "go" {
 		t.Errorf("topics not merged: %+v", out[0].Topics)
+	}
+}
+
+func TestNewestRepoMetaFetch(t *testing.T) {
+	tests := []struct {
+		name   string
+		meta   map[string]RepoMeta
+		want   int64
+		wantOK bool
+	}{
+		{name: "empty map has no stamp", meta: map[string]RepoMeta{}, wantOK: false},
+		{name: "entries without fetched_at have no stamp",
+			meta: map[string]RepoMeta{"a": {Description: "x"}, "b": {}}, wantOK: false},
+		{name: "newest stamp wins over an older one",
+			meta: map[string]RepoMeta{"a": {FetchedAt: 100}, "b": {FetchedAt: 300}, "c": {}},
+			want: 300, wantOK: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := NewestRepoMetaFetch(tt.meta)
+			if ok != tt.wantOK {
+				t.Fatalf("ok = %v, want %v", ok, tt.wantOK)
+			}
+			if ok && got.Unix() != tt.want {
+				t.Errorf("newest = %d, want %d", got.Unix(), tt.want)
+			}
+		})
+	}
+}
+
+func TestRepoMetaTTL_IsSevenDays(t *testing.T) {
+	if RepoMetaTTL != 7*24*time.Hour {
+		t.Errorf("RepoMetaTTL = %v, want 168h (keyword-search design, 2026-04-19)", RepoMetaTTL)
 	}
 }

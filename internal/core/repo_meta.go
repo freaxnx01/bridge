@@ -6,9 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/freaxnx01/bridge/internal/store"
 )
+
+// RepoMetaTTL is how old repo-meta.json may get before it counts as stale
+// (docs/specs/2026-04-19-bridge-keyword-metadata-search-design.md).
+const RepoMetaTTL = 7 * 24 * time.Hour
 
 // RepoMeta is per-repo metadata cached from forge APIs by `bridge list -r`.
 // Keyed in repo-meta.json by relative path under the repos root.
@@ -81,6 +86,22 @@ func MergeRepoMeta(repos []Repo, reposRoots []string, meta map[string]RepoMeta) 
 // resolves on read.
 func RepoMetaKey(roots []string, repoPath string) string {
 	return bestRelUnder(roots, repoPath)
+}
+
+// NewestRepoMetaFetch returns the most recent fetched_at across meta, and false
+// when no entry carries one. The newest stamp, not the oldest, measures the
+// cache's age: a clone whose forge keeps failing keeps its old entry by design.
+func NewestRepoMetaFetch(meta map[string]RepoMeta) (time.Time, bool) {
+	var newest int64
+	for _, m := range meta {
+		if m.FetchedAt > newest {
+			newest = m.FetchedAt
+		}
+	}
+	if newest == 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(newest, 0), true
 }
 
 // SaveRepoMeta atomically writes the metadata cache. A nil map writes an empty
