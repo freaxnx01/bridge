@@ -254,3 +254,55 @@ func TestLaneCounts_PerLaneOccurrence_ReadsTheSpentCounter(t *testing.T) {
 		t.Errorf("lane counter: got %d want 3", got)
 	}
 }
+
+func TestCountOpenAgentPRs_InFlightIssueWithoutPR_HoldsASlot(t *testing.T) {
+	bot := DefaultPipelineBot
+	tests := []struct {
+		name       string
+		issues     []forge.Issue
+		prs        []forge.PullRequest
+		red        map[int]bool
+		autonomous bool
+		wantRepo   int
+		wantGlobal int
+	}{
+		{"dispatched, no PR yet, counts",
+			[]forge.Issue{{Number: 147, Labels: []string{LabelAIImplement}}}, nil, nil, false, 1, 1},
+		{"ai:done frees the slot",
+			[]forge.Issue{{Number: 147, Labels: []string{LabelAIImplement, LabelAIDone}}}, nil, nil, false, 0, 0},
+		{"ai:failed frees the slot",
+			[]forge.Issue{{Number: 147, Labels: []string{LabelAIImplement, LabelAIFailed}}}, nil, nil, false, 0, 0},
+		{"not dispatched does not count",
+			[]forge.Issue{{Number: 147, Labels: []string{LabelNeedsEnrichment}}, {Number: 148}}, nil, nil, false, 0, 0},
+		{"pipeline PR open counts once",
+			[]forge.Issue{{Number: 147, Labels: []string{LabelAIImplement}}},
+			[]forge.PullRequest{{Number: 500, Body: "Closes #147", Author: bot}}, nil, false, 1, 1},
+		{"red pipeline PR keeps the slot released",
+			[]forge.Issue{{Number: 147, Labels: []string{LabelAIImplement}}},
+			[]forge.PullRequest{{Number: 500, Body: "Closes #147", Author: bot}}, map[int]bool{500: true}, false, 0, 0},
+		{"hand-written closing PR: neither counts",
+			[]forge.Issue{{Number: 147, Labels: []string{LabelAIImplement}}},
+			[]forge.PullRequest{{Number: 500, Body: "Closes #147", Author: "freaxnx01"}}, nil, false, 0, 0},
+		{"autonomous repo counts per repo, not global",
+			[]forge.Issue{{Number: 147, Labels: []string{LabelAIImplement}}}, nil, nil, true, 1, 0},
+		{"three dispatched runs in one repo count three",
+			[]forge.Issue{
+				{Number: 147, Labels: []string{LabelAIImplement}},
+				{Number: 347, Labels: []string{LabelAIImplement}},
+				{Number: 449, Labels: []string{LabelAIImplement}},
+			}, nil, nil, false, 3, 3},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			repos := []RepoInput{{Forge: "github", Owner: "o", Name: "game-rhyflitzer",
+				Issues: tc.issues, PRs: tc.prs, RedPRs: tc.red}}
+			autonomous := func(string) bool { return tc.autonomous }
+
+			byRepo, global := CountOpenAgentPRs(repos, nil, autonomous)
+
+			if byRepo["game-rhyflitzer"] != tc.wantRepo || global != tc.wantGlobal {
+				t.Errorf("byRepo=%v global=%d, want %d/%d", byRepo, global, tc.wantRepo, tc.wantGlobal)
+			}
+		})
+	}
+}

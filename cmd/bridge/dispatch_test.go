@@ -204,6 +204,10 @@ func writeFakeGithubRepo(t *testing.T, owner, name string) string {
 // untested — only the zero-candidate path was exercised), and the Critical-1
 // "already dispatched" guard (an issue already carrying ai-implement, with no
 // open PR, must not be re-labeled/re-commented on a later tick).
+//
+// #42 carries ai:done as well, so its run is finished and holds no WIP slot
+// (#431) — otherwise it alone fills the repo's default per_repo: 1 and #41 is
+// capped before the write path this test exists to cover is reached.
 func TestRunDispatch_FullPipeline_AppliesOnlyEligibleLabel(t *testing.T) {
 	var gotLabelBody map[string]any
 	var labelCalls, commentCalls int
@@ -214,7 +218,7 @@ func TestRunDispatch_FullPipeline_AppliesOnlyEligibleLabel(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Write([]byte(`[
 				{"number":41,"title":"eligible issue","body":"a real description\n## Implementation Plan\n- step","html_url":"u41","labels":[{"name":"feat"}],"updated_at":"2026-07-01T00:00:00Z","created_at":"2026-06-01T00:00:00Z"},
-				{"number":42,"title":"already dispatched","body":"a real description","html_url":"u42","labels":[{"name":"ai-implement"}],"updated_at":"2026-07-01T00:00:00Z","created_at":"2026-06-01T00:00:00Z"}
+				{"number":42,"title":"already dispatched","body":"a real description","html_url":"u42","labels":[{"name":"ai-implement"},{"name":"ai:done"}],"updated_at":"2026-07-01T00:00:00Z","created_at":"2026-06-01T00:00:00Z"}
 			]`))
 		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/milestones":
 			w.Write([]byte(`[]`))

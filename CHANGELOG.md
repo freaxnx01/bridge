@@ -182,6 +182,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `bridge dispatch`: a **dispatched run that has not opened its PR yet now holds
+  a WIP slot**. The caps counted only open agent PRs, so an issue dispatched on
+  an earlier tick whose run was still implementing left its slot looking free
+  and the next tick dispatched on top of it — three autonomous runs at once in
+  one repo configured for one. An open issue carrying `ai-implement`, with
+  neither `ai:done` nor `ai:failed` and no open PR closing it, now counts like
+  an open agent PR: per repo always, globally unless its lane is autonomous. A
+  red pipeline PR still releases its slot, and a hand-written closing PR still
+  holds none. Displayed WIP and global figures (`bridge dispatch status`,
+  `--json` gates, the cockpit gate strip) rise accordingly. (#431)
+
 - `bridge dispatch`: the **usage-budget rung no longer counts one API call once
   per content block**. Claude Code writes a transcript row per content block of
   an assistant message, each repeating the same `message.usage`, so the rung's
