@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/freaxnx01/bridge/internal/core"
 	"github.com/freaxnx01/bridge/internal/overview"
@@ -143,5 +144,53 @@ func TestEnterDash_ClearsErrorKind(t *testing.T) {
 	got := out.(Model)
 	if got.status != "ready" || got.statusKind != statusInfo {
 		t.Errorf("status=%q kind=%v, want %q/info", got.status, got.statusKind, "ready")
+	}
+}
+
+// TestStatusStyle_ByKind_PicksForeground: the footer reads an error as an
+// error. Tests run without a colour profile, so stBad.Render(x) equals
+// stText.Render(x) — asserting on rendered ANSI could not fail. Assert on the
+// style's foreground instead.
+func TestStatusStyle_ByKind_PicksForeground(t *testing.T) {
+	if stBad.GetForeground() == stText.GetForeground() {
+		t.Fatal("precondition: stBad and stText must differ")
+	}
+	tests := map[string]struct {
+		kind statusKind
+		want lipgloss.TerminalColor
+	}{
+		"error": {statusError, stBad.GetForeground()},
+		"info":  {statusInfo, stText.GetForeground()},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			m := initialModel(Config{})
+			m.status, m.statusKind = "something", tc.kind
+			if got := m.statusStyle().GetForeground(); got != tc.want {
+				t.Errorf("foreground = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestViewDash_ErrorNotice_KeepsFrameHeight: colouring a notice must not cost a
+// row — the frame stays as tall as the quiet one (#256/#258).
+func TestViewDash_ErrorNotice_KeepsFrameHeight(t *testing.T) {
+	base := initialModel(Config{})
+	base.width, base.height = 120, 40
+	base.screen = screenDash
+	base.repo = core.Repo{Name: "bridge", Path: "/r"}
+
+	quiet := base
+	quiet.status = "ready"
+	noisy := base
+	noisy.setStatusError("herdr: tab create failed")
+
+	qv, nv := quiet.View(), noisy.View()
+	if h1, h2 := lipgloss.Height(qv), lipgloss.Height(nv); h1 != h2 {
+		t.Errorf("frame height changed with an error notice: %d -> %d", h1, h2)
+	}
+	if got := lastLine(nv); !strings.Contains(got, "herdr: tab create failed") {
+		t.Errorf("footer = %q, want it to show the error notice", got)
 	}
 }
