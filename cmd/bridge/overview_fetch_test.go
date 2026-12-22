@@ -77,13 +77,13 @@ func TestFetchAllOpenIssues(t *testing.T) {
 	ok := &fakeIssueReader{issues: map[string][]forge.Issue{"a": {{Title: "a1", URL: "u", Labels: []string{"bug"}}}}}
 	bad := &fakeIssueReader{errs: map[string]error{"b": errors.New("boom"), "c": errors.New("boom")}}
 	// mcpOnly is the forge set the MCP token resolver alone can serve; the
-	// overview resolves over envForges, which adds gitlab.
+	// overview resolves over envForges(), which adds gitlab.
 	mcpOnly := map[string]bool{"github": true, "forgejo": true}
 
 	tests := []struct {
 		name        string
 		repos       []core.Repo
-		forges      map[string]bool             // nil => envForges
+		forges      map[string]bool             // nil => envForges()
 		readers     map[string]imcp.ForgeReader // by owner; missing => nil client
 		wantTitles  []string
 		wantPartial *overview.PartialIssuesError // nil => no partial error
@@ -151,7 +151,7 @@ func TestFetchAllOpenIssues(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			forges := tt.forges
 			if forges == nil {
-				forges = envForges
+				forges = envForges()
 			}
 			issues, err := fetchAllOpenIssues(context.Background(), tt.repos, forges, resolverFrom(tt.readers))
 
@@ -232,7 +232,7 @@ func TestOverviewBuilder_RanksResolvedReposAndRecordsTheRest(t *testing.T) {
 	ok := &fakeIssueReader{issues: map[string][]forge.Issue{
 		"a": {{Title: "ranked", URL: "u", Labels: []string{"value/4", "effort/2"}}},
 	}}
-	build := overviewBuilder(envForges, resolverFrom(map[string]imcp.ForgeReader{"o": ok}))
+	build := overviewBuilder(envForges(), resolverFrom(map[string]imcp.ForgeReader{"o": ok}))
 
 	snap, err := build(context.Background())
 	if err != nil {
@@ -304,7 +304,7 @@ func TestOverview_EveryListingFails_KeepsInboxAndRoadmap(t *testing.T) {
 		return overview.Build(ctx, overview.Config{
 			IdeasLabDir: ideas,
 			FetchIssues: func(c context.Context) ([]overview.Issue, error) {
-				return fetchAllOpenIssues(c, repos, envForges, resolverFrom(map[string]imcp.ForgeReader{"e": bad}))
+				return fetchAllOpenIssues(c, repos, envForges(), resolverFrom(map[string]imcp.ForgeReader{"e": bad}))
 			},
 			FetchRoadmap: func(context.Context) ([]overview.RoadmapItem, error) {
 				return []overview.RoadmapItem{{Repo: "o/r", Title: "board item", Status: "Todo"}}, nil

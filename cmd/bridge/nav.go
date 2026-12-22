@@ -76,7 +76,7 @@ var navCmd = &cobra.Command{
 			// where the repo's direnv scope is already exported, so the per-owner
 			// direnv lookups bridge serve / bridge mcp serve chain in front (see
 			// overviewClientResolver) would only add a subprocess per owner.
-			BuildOverview: overviewBuilder(envForges, envResolver),
+			BuildOverview: overviewBuilder(envForges(), envResolver),
 		}
 		return nav.Run(cfg)
 	},
@@ -113,9 +113,11 @@ func ideasLabDir() string {
 	return os.Getenv("BRIDGE_IDEAS_LAB")
 }
 
-// envForges are the forges clientFor can serve; it mirrors the switch in
-// issues.go. Read-only lookup table.
-var envForges = map[string]bool{"github": true, "gitlab": true, "forgejo": true}
+// envForges returns the forges clientFor can serve; it mirrors the switch in
+// issues.go. A fresh map per call, so no caller can mutate a shared table.
+func envForges() map[string]bool {
+	return map[string]bool{"github": true, "gitlab": true, "forgejo": true}
+}
 
 // envResolver resolves a client from the process environment (GH_TOKEN,
 // GITLAB_TOKEN, FORGEJO_TOKEN and their BRIDGE_*_API bases). It returns a nil

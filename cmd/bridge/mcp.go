@@ -288,7 +288,7 @@ func buildMCPDeps() (imcp.Deps, error) {
 		DefaultOwners:    parseOwners(os.Getenv("BRIDGE_MCP_OWNERS")),
 		PathAllowlist:    parsePathAllowlist(firstNonEmpty(os.Getenv("BRIDGE_MCP_PUT_FILE_ALLOWLIST"), mcpPutFileAllowlist)),
 		ClientFor:        resolver,
-		BuildOverview:    overviewBuilder(envForges, overviewClientResolver(resolver)),
+		BuildOverview:    overviewBuilder(envForges(), overviewClientResolver(resolver)),
 		Audit:            auditLogger,
 	}, nil
 }
