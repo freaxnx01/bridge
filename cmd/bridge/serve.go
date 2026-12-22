@@ -171,8 +171,15 @@ type apiRoutes struct {
 // registerAPIRoutes mounts the whole /api surface on mux. It is the single
 // place that decides which guard a route wears, so a route cannot reach the
 // mux unguarded by being registered somewhere else (#518): every route that
-// can return private-repo data goes through guardData, and the pipeline's
-// state-changing POSTs keep their stricter same-origin chain.
+// can return private-repo data goes through guardData, and the pipeline
+// actions keep their stricter same-origin chain.
+//
+// guardData is deliberately the guard for the other writes too — POST
+// /api/repos, POST /api/capture/{idea,issue} and, under --allow-writes, POST
+// /api/tools/put_file — even though they change state. Their callers are
+// FlowHub and scripts, which send no Origin at all, so requireSameOrigin would
+// lock them out. The bearer is what protects them: a browser never attaches it
+// cross-site, so the lenient Origin check gives up no CSRF defence here.
 func registerAPIRoutes(mux *http.ServeMux, r apiRoutes, token string, origins originAllowlist) {
 	mux.Handle("/api/repos", guardData(token, origins, r.Repos))
 	mux.Handle("/api/repos/", guardData(token, origins, r.Repos))

@@ -87,10 +87,10 @@ describe('Inbox', () => {
 
     it('shows the load error, not the filter empty state, when the payload failed', async () => {
       repoFilter.set({ forge: '', owner: '', repos: ['github:o/a'] })
-      await renderInbox(null, '/api/inbox: 500 Internal Server Error')
+      await renderInbox(null, 'Internal Server Error')
 
       expect(screen.queryByText('Nothing for the selected repos.')).toBeNull()
-      expect(screen.getByText(/500 Internal Server Error/)).toBeTruthy()
+      expect(screen.getByText('Internal Server Error')).toBeTruthy()
     })
 
     it('shows no empty state when the inbox could not be read', async () => {
@@ -142,8 +142,13 @@ describe('Inbox', () => {
   })
 
   it('shows the load error when there is no data', async () => {
-    await renderInbox(null, '/api/inbox: 500 Internal Server Error')
-    expect(screen.getByText(/500 Internal Server Error/)).toBeTruthy()
+    await renderInbox(null, 'Internal Server Error')
+    expect(screen.getByText('Internal Server Error')).toBeTruthy()
+  })
+
+  it('holds back the empty state while the first read is still in flight', async () => {
+    await renderInbox(null)
+    expect(screen.queryByText('Nothing needs you.')).toBeNull()
   })
 
   it('puts the issue into the hash when a card is opened', async () => {

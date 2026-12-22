@@ -19,8 +19,3 @@ The `/api/capture/idea` closure in cmd/bridge/serve.go unconditionally builds a 
 - id: 2026-08-18-serve-discovery-error-swallowed · captured: 2026-08-18 · status: filed (#244, https://github.com/freaxnx01/bridge/issues/244)
 - value: A filesystem-walk failure during discovery would misreport as 404 (unknown alias) instead of 500, hiding the real cause
 `repos, _ := discoverAllRoots()` in the cmd/bridge/serve.go capture closures discards the discovery error, so if discovery fails, `core.ResolveAlias` sees an empty slice and returns `ErrAliasNotFound` → 404, masking the actual failure. Pre-existing pattern (the old inline closures did the same); noted in the 2026-08-18 alias-capture-routing final review. Fix: surface the discovery error as a 500. Low urgency (walk failures are rare/local).
-
-## Integration-test the /api/capture bearer wiring in runServe
-- id: 2026-08-18-mux-wiring-integration-test · captured: 2026-08-18 · status: filed (#245, https://github.com/freaxnx01/bridge/issues/245)
-- value: Locks the auth boundary (capture gated, read endpoints open) against regression — currently proven only by code inspection
-`requireBearer` is unit-tested in isolation (4 states), but nothing asserts that `runServe` actually wraps `/api/capture/` while leaving `/api/repos`/`/api/overview`/`/api/agents` open. Adding this needs a small refactor to extract the mux-building from `runServe` so a test can build the same mux and hit `/api/repos` (200, no token) + `/api/capture/issue` (401, no token). Recommended by the 2026-08-18 alias-capture-routing final review; deferred because it touches production structure beyond that plan.

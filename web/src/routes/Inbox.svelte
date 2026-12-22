@@ -65,9 +65,11 @@
 
   {#if hiddenByFilter}
     <FilterEmpty />
-  {:else if !loadError}
-  <!-- Nothing loaded: "Nothing needs you." would be a claim about an inbox
-       this page never read. The error line above already says why. -->
+  {:else if data}
+  <!-- Only a loaded payload earns the empty state: with nothing read yet —
+       the first read still in flight, or failed — "Nothing needs you." would
+       be a claim about an inbox this page never saw. On the failed read the
+       error line above already says why. -->
   <section class="needs">
     {#if cards.length === 0}
       <p class="empty">Nothing needs you.</p>

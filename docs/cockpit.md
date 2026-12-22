@@ -708,9 +708,17 @@ That is every route the server serves, except the two named open ones:
   `BRIDGE_API_TOKEN not set` message instead of data, and capture and repo
   creation stop working on that host. Any script that reads these endpoints
   must send the bearer.
-- A missing `Origin` passes on the reads (a browser sends none on a same-origin
-  `GET`); one that is present must be on the allowlist below, otherwise `403`.
-  The writes reject a missing `Origin` as well, because they change state.
+- A missing `Origin` passes on everything in the first row (a browser sends
+  none on a same-origin `GET`); one that is present must be on the allowlist
+  below, otherwise `403`. That lenient check covers the **writes** in that row
+  too — `POST /api/repos`, `POST /api/capture/{idea,issue}` and, under
+  `--allow-writes`, `POST /api/tools/put_file` — even though they change state:
+  their callers are FlowHub and scripts, which send no `Origin` at all. Only
+  the pipeline actions and `POST /api/inbox/merge` **require** one; the page is
+  their only caller. The bearer is what defends the lenient routes — it lives
+  in the page's `localStorage` and is never attached to a cross-site request —
+  so a new write route added to that row inherits no `Origin` check worth
+  relying on.
 - `GET /api/usage/weekly` is guarded for the same reason as the rest: it serves
   no source code and no secrets, but it does name this host, its projects
   (home-relative; absolute for work outside `$HOME`), its worktrees and its
