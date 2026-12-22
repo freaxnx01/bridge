@@ -328,9 +328,21 @@ func singleAIImplement(issues []forge.Issue) (forge.Issue, bool) {
 }
 
 func sessionCards(in Input) []RunningCard {
+	// Resolved over the hidden repos too, and by longest prefix: a session in
+	// a hidden clone's worktree has to disappear with it rather than show as
+	// an unattributed card, while a shown clone nested under a hidden one
+	// still wins its own sessions.
+	all := slices.Concat(in.Repos, in.Hidden)
+	hidden := make(map[string]bool, len(in.Hidden))
+	for _, rd := range in.Hidden {
+		hidden[repoName(rd)] = true
+	}
 	out := make([]RunningCard, 0, len(in.Sessions))
 	for _, s := range in.Sessions {
-		repo, forgeName := repoForCWD(in.Repos, s.CWD)
+		repo, forgeName := repoForCWD(all, s.CWD)
+		if hidden[repo] {
+			continue
+		}
 		out = append(out, RunningCard{
 			Kind: KindSession, Forge: forgeName, Repo: repo, Title: s.Name,
 			Status: s.Status, Since: s.StartedAt, SessionID: s.SessionID, CWD: s.CWD,
