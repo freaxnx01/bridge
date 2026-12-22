@@ -24,7 +24,6 @@ import (
 	"github.com/freaxnx01/bridge/internal/dispatch"
 	"github.com/freaxnx01/bridge/internal/forge"
 	imcp "github.com/freaxnx01/bridge/internal/mcp"
-	"github.com/freaxnx01/bridge/internal/overview"
 	"github.com/freaxnx01/bridge/internal/remote"
 	"github.com/freaxnx01/bridge/internal/usage"
 	"github.com/freaxnx01/bridge/internal/web"
@@ -133,18 +132,15 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		hub.Broadcast(web.Event{Type: eventType, Data: data})
 	}
 
-	overviewH := &api.OverviewHandler{
-		Build: func(c context.Context) (overview.Snapshot, error) {
-			repos := overviewRepos()
-			return overview.Build(c, overview.Config{
-				Environment:  os.Getenv("BRIDGE_ENV"),
-				Repos:        repos,
-				IdeasLabDir:  ideasLabDir(),
-				FetchIssues:  func(c context.Context) ([]overview.Issue, error) { return fetchAllOpenIssues(c, repos) },
-				FetchRoadmap: roadmapFetcher(),
-			})
-		},
+	// Built once, up here: /api/overview and /api/tools/ share these Deps, so
+	// the overview resolves forge clients with the same caching resolver the
+	// tools use. See buildMCPDeps in mcp.go.
+	toolDeps, err := buildMCPDeps()
+	if err != nil {
+		return err
 	}
+
+	overviewH := &api.OverviewHandler{Build: toolDeps.BuildOverview}
 
 	reposH := &api.ReposHandler{
 		// reposWithMeta, not discoverAllRoots: discovery alone leaves Desc and Topics
@@ -184,10 +180,6 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	// /api/tools/ shares the same Deps construction as bridge mcp serve so the
 	// two transports cannot drift on PathAllowlist, ReadOnly, or the client
 	// resolver. See buildMCPDeps in mcp.go and internal/mcp/rest.go.
-	toolDeps, err := buildMCPDeps()
-	if err != nil {
-		return err
-	}
 	apiMux.Handle("/api/tools/", requireBearer(apiToken, imcp.RESTHandler(restDeps(toolDeps, serveAllowWrites))))
 	apiMux.Handle("/api/agents", agentsH)
 

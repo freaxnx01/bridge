@@ -25,7 +25,6 @@ import (
 	"github.com/freaxnx01/bridge/internal/forge"
 	imcp "github.com/freaxnx01/bridge/internal/mcp"
 	"github.com/freaxnx01/bridge/internal/oauth"
-	"github.com/freaxnx01/bridge/internal/overview"
 	"github.com/freaxnx01/bridge/internal/remote"
 )
 
@@ -275,13 +274,18 @@ func buildMCPDeps() (imcp.Deps, error) {
 		return imcp.Deps{}, fmt.Errorf("open audit log: %w", err)
 	}
 
+	// One resolver for both surfaces: the overview resolves clients exactly as
+	// the tools do, so cross_forge_status cannot see a different forge set than
+	// list_issues.
+	resolver := newCachingClientResolver(clientForMCP(roots))
+
 	return imcp.Deps{
 		ReadOnly:         mcpReadOnly || os.Getenv("BRIDGE_MCP_READONLY") == "1",
 		AllowDestructive: mcpAllowDestructive || os.Getenv("BRIDGE_MCP_ALLOW_DESTRUCTIVE") == "1",
 		DefaultOwners:    parseOwners(os.Getenv("BRIDGE_MCP_OWNERS")),
 		PathAllowlist:    parsePathAllowlist(firstNonEmpty(os.Getenv("BRIDGE_MCP_PUT_FILE_ALLOWLIST"), mcpPutFileAllowlist)),
-		ClientFor:        newCachingClientResolver(clientForMCP(roots)),
-		BuildOverview:    buildOverviewSnapshot,
+		ClientFor:        resolver,
+		BuildOverview:    overviewBuilder(mcpForges, resolver),
 		Audit:            auditLogger,
 	}, nil
 }
@@ -369,6 +373,10 @@ type forgeTokenLookup struct {
 	forgejo func(roots []string) (string, bool)
 }
 
+// mcpForges are the forges clientForMCPWith can serve; it mirrors that
+// function's switch. Read-only lookup table.
+var mcpForges = map[string]bool{"github": true, "forgejo": true}
+
 // clientForMCP builds the Deps.ClientFor resolver: per-owner GitHub tokens and
 // the single Forgejo token come from their direnv scopes via internal/remote.
 func clientForMCP(roots []string) func(forgeName, owner string) forge.Client {
@@ -448,16 +456,4 @@ func newCachingClientResolver(resolve func(forgeName, owner string) forge.Client
 		mu.Unlock()
 		return reader
 	}
-}
-
-// buildOverviewSnapshot mirrors serve.go's overview handler wiring.
-func buildOverviewSnapshot(ctx context.Context) (overview.Snapshot, error) {
-	repos := overviewRepos()
-	return overview.Build(ctx, overview.Config{
-		Environment:  os.Getenv("BRIDGE_ENV"),
-		Repos:        repos,
-		IdeasLabDir:  ideasLabDir(),
-		FetchIssues:  func(c context.Context) ([]overview.Issue, error) { return fetchAllOpenIssues(c, repos) },
-		FetchRoadmap: roadmapFetcher(),
-	})
 }
