@@ -230,6 +230,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   holds none. Displayed WIP and global figures (`bridge dispatch status`,
   `--json` gates, the cockpit gate strip) rise accordingly. (#431)
 
+- `POST /api/capture/idea` **writes to a forgejo repo reached by alias** instead
+  of failing with `no github token for owner …`. The closure built a GitHub
+  client unconditionally, so an alias on a forgejo repo — usable for issue
+  capture all along — answered a capture with a misleading token error. It now
+  picks client and token from the resolved repo's forge, the way
+  `issueCreatorFor` already did. The `--target` forms (`ideas-lab`, a bare name,
+  `owner/name`) and the `bridge capture idea` CLI stay github-only by design; an
+  alias on any other forge now says
+  `forge "<name>" is not supported for idea capture`. (#246)
+
 - `bridge dispatch`: the **usage-budget rung no longer counts one API call once
   per content block**. Claude Code writes a transcript row per content block of
   an assistant message, each repeating the same `message.usage`, so the rung's
