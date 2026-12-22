@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/freaxnx01/bridge/internal/core"
 )
 
 func TestValidRepoName(t *testing.T) {
@@ -42,6 +44,7 @@ func TestCreateForgejoEndToEnd(t *testing.T) {
 	t.Setenv("BRIDGE_REPOS_ROOT", root)
 	t.Setenv("BRIDGE_FORGEJO_API", srv.URL)
 	t.Setenv("FORGEJO_TOKEN", "T")
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 
 	var gotURL, gotTarget string
 	old := cloneFn
@@ -107,6 +110,7 @@ func TestCreateForgejo_ApiUrlFromEnvrc(t *testing.T) {
 	// only source must be the .envrc.
 	t.Setenv("BRIDGE_FORGEJO_API", "")
 	t.Setenv("FORGEJO_TOKEN", "")
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 
 	old := cloneFn
 	cloneFn = func(string, string) error { return nil }
@@ -167,6 +171,7 @@ func TestCreateGithubPublicTargetDir(t *testing.T) {
 	t.Setenv("BRIDGE_REPOS_ROOT", root)
 	t.Setenv("BRIDGE_GITHUB_API", srv.URL)
 	t.Setenv("GH_TOKEN", "T")
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 
 	var gotTarget string
 	old := cloneFn
@@ -203,6 +208,7 @@ func TestCreateAndClone_GitHub(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("BRIDGE_GITHUB_API", srv.URL)
 	t.Setenv("GH_TOKEN", "tok")
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 
 	// a repos root with a github/<owner>/public dir so githubTargetDir resolves
 	root := t.TempDir()
@@ -237,5 +243,75 @@ func TestCreateAndClone_GitHub(t *testing.T) {
 func TestCreateAndClone_InvalidName(t *testing.T) {
 	if _, _, err := createAndClone(context.Background(), "bad name", "github", true); err == nil {
 		t.Errorf("invalid name should error")
+	}
+}
+
+func TestCreateAndClone_GitHub_UpsertsRepoMeta(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"name":"proj","visibility":"public","default_branch":"main",
+			"html_url":"https://gh/freaxnx01/proj","ssh_url":"git@github.com:freaxnx01/proj.git",
+			"owner":{"login":"freaxnx01"}}`))
+	}))
+	defer srv.Close()
+	t.Setenv("BRIDGE_GITHUB_API", srv.URL)
+	t.Setenv("GH_TOKEN", "tok")
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "github", githubOwner, "public"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BRIDGE_REPOS_ROOT", root)
+	cache := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cache)
+	orig := cloneFn
+	cloneFn = func(string, string) error { return nil }
+	defer func() { cloneFn = orig }()
+
+	if _, _, err := createAndClone(context.Background(), "proj", "github", false); err != nil {
+		t.Fatal(err)
+	}
+
+	meta, err := core.LoadRepoMeta(filepath.Join(cache, "bridge", "repo-meta.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, ok := meta["github/"+githubOwner+"/public/proj"]
+	if !ok {
+		t.Fatalf("created repo missing from repo-meta.json: %+v", meta)
+	}
+	if entry.DefaultBranch != "main" || entry.RemoteURL != "git@github.com:freaxnx01/proj.git" || entry.FetchedAt == 0 {
+		t.Errorf("entry = %+v", entry)
+	}
+}
+
+func TestCreateAndClone_MetaWriteFails_StillSucceeds(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"name":"proj","default_branch":"main",
+			"ssh_url":"git@github.com:freaxnx01/proj.git","owner":{"login":"freaxnx01"}}`))
+	}))
+	defer srv.Close()
+	t.Setenv("BRIDGE_GITHUB_API", srv.URL)
+	t.Setenv("GH_TOKEN", "tok")
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "github", githubOwner, "public"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BRIDGE_REPOS_ROOT", root)
+	cache := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cache)
+	// An invalid cache makes UpsertRepoMeta return an error.
+	if err := os.MkdirAll(filepath.Join(cache, "bridge"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "bridge", "repo-meta.json"), []byte("{bad"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	orig := cloneFn
+	cloneFn = func(string, string) error { return nil }
+	defer func() { cloneFn = orig }()
+
+	if _, _, err := createAndClone(context.Background(), "proj", "github", false); err != nil {
+		t.Fatalf("a failing meta upsert must not fail the clone: %v", err)
 	}
 }
