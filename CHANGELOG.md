@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Every `bridge serve` HTTP route that can return private-repo data now
+  requires `BRIDGE_API_TOKEN` and the bearer: `/api/tools/*` (which served
+  **source code** of private repos unauthenticated when no token was set),
+  `GET`/`POST /api/repos`, `GET /api/repos/{owner}/{name}`,
+  `POST /api/capture/{idea,issue}`, `GET /api/agents`, `GET /api/pipeline`,
+  `GET /api/inbox`, `GET /api/inbox/{owner}/{repo}/{n}`, `GET /api/dispatch/*`
+  and `GET /api/usage/weekly`. Without the token they answer `503`, like
+  `/api/overview` since #501; with it and no bearer, `401`. `POST /api/repos`
+  and `/api/capture/*` are covered too, so an unauthenticated caller can
+  neither read a private repo's issue nor create one. **Every caller must now
+  send `Authorization: Bearer <token>`** — the cockpit does after the token is
+  entered once with the 🔑 button, and shows why it has no data until then.
+  `/api/events` and the page assets stay open. (#518)
+
 ### Added
 
 - Per-instance **repo scope** for `bridge serve`:

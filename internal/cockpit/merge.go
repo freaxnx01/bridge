@@ -311,8 +311,8 @@ func BuildEvidence(pr forge.PullRequest, comments []forge.Comment, runs []forge.
 }
 
 // withoutPatches copies the file list with every patch dropped. The evidence
-// travels in the open GET /api/inbox, which must carry no source code: the
-// patch is served only by the token-guarded diff endpoint.
+// travels in GET /api/inbox, whose payload carries no source code: the patch
+// is served only by the diff endpoint, which the operator asks for per click.
 func withoutPatches(files []forge.PRFile) []forge.PRFile {
 	if files == nil {
 		return nil

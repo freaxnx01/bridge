@@ -257,7 +257,7 @@ you reach `usage.weekly_budget_usd` only when you have calibrated one.
 
 ### `GET /api/usage/weekly`
 
-Open and read-only, like `GET /api/dispatch/history`. Memoized for 60 s; the
+Read-only and guarded, like `GET /api/dispatch/history`. Memoized for 60 s; the
 first call after a restart scans the whole transcript tree and can take
 seconds. Other methods get `405`; a transcript, ledger or config read error
 gets `502`.
@@ -380,9 +380,9 @@ while the old data stays on the board. To spare the GitHub rate limit:
   another head SHA, older than the issues interval, or had checks still
   running. Waiting agent PRs are single digits in practice.
 - The issue detail re-reads a thread at most once a minute; inside that window
-  it is answered from the collector's comment cache. The endpoint is open, so
-  without the window any page the operator visits could loop it and exhaust the
-  token's hourly REST quota.
+  it is answered from the collector's comment cache. It is the one read that
+  can reach the forge, so without the window a page looping it could exhaust
+  the token's hourly REST quota.
 - The merge card's diff is read only when the operator taps `[diff ▸]`: the PR's
   head, its files, and the head again (three calls), cached per
   `(repo, pr, headSha)`, and only ever for a PR the inbox is already showing. It
@@ -390,9 +390,9 @@ while the old data stays on the board. To spare the GitHub rate limit:
 
 ## API
 
-All JSON. `GET` is open (LAN) with one exception — `GET /api/inbox/diff`, the
-only read that serves source code, needs the bearer token — and `POST` is
-guarded (see Auth).
+All JSON. Every route below needs `BRIDGE_API_TOKEN` as
+`Authorization: Bearer <token>`, and answers `503` when the token is unset.
+Only the page itself and `GET /api/events` are open (see Auth).
 
 ### `GET /api/pipeline`
 
@@ -429,7 +429,7 @@ no scope is active (see "Repo scope").
 
 ### `GET /api/inbox`
 
-Open and read-only, like `GET /api/pipeline`.
+Read-only and guarded, like `GET /api/pipeline`.
 
 ```json
 {
@@ -467,14 +467,13 @@ A `merge` card carries one extra field, omitted on every other kind:
 `review` is `null` when no trusted comment carried a verdict; `blocking` and
 `nits` are omitted for the `fallback` source, which does not carry counts.
 `reason` is `""` exactly when `canMerge` is true, and the card's own `reason` is
-`ready to merge` or that same blocker. `files` carries no `patch`: this endpoint
-is open, so it never serves source code — the patches come from
-`GET /api/inbox/diff` below.
+`ready to merge` or that same blocker. `files` carries no `patch`: the inbox payload never
+serves source code — the patches come from `GET /api/inbox/diff` below.
 
 ### `GET /api/inbox/{owner}/{repo}/{number}`
 
 One issue plus its full run history, newest first. The issue must be one of the
-collector's inbox candidates — the endpoint is open, so it reads nothing the
+collector's inbox candidates, so a caller with the token still reads nothing the
 inbox does not already list. The thread is read live unless it was read less
 than a minute ago (see Refresh intervals and rate limits):
 
@@ -613,13 +612,12 @@ The read-only per-file diff of the PR on an issue's merge card, loaded lazily
 when the operator taps `[diff ▸]`. `number` is the **issue**; the PR is
 whichever one the card shows.
 
-**This is the only token-guarded `GET`.** Every other read is open on the LAN,
-but the diff is the one that serves source code — of private repos included —
-so it needs `BRIDGE_API_TOKEN` as `Authorization: Bearer <token>`
-(`requireTokenConfigured` + `requireBearer`). There is deliberately **no**
-Origin check, unlike the writes: browsers send no `Origin` on a same-origin
-`GET`, and a bearer header is never attached cross-site, so the read is not
-CSRF-able and an Origin requirement would only break legitimate clients.
+Like every read it needs `BRIDGE_API_TOKEN` as
+`Authorization: Bearer <token>` (`requireTokenConfigured` + `requireBearer`).
+**This is the one route with no Origin check at all** — not even the lenient
+one the other reads use: browsers send no `Origin` on a same-origin `GET`, and
+a bearer header is never attached cross-site, so the read is not CSRF-able and
+an Origin requirement would only break legitimate clients.
 
 The issue must be a `merge` card of the current snapshot; otherwise the answer
 is `409 not on the inbox` and **no forge call is made**. There is no way to ask
@@ -693,13 +691,35 @@ rejected for any other agent.
 
 ## Auth
 
-- Writes need `BRIDGE_API_TOKEN` as `Authorization: Bearer <token>`. If it is unset, the write endpoints answer `503` and do nothing.
-- `GET /api/inbox/diff` needs the same token (but no `Origin`): it is the one read that serves source code. See its section above.
-- `GET /api/overview` needs the same token too: it resolves per-owner forge tokens, so it can carry issue titles and URLs from private repos. A missing `Origin` passes (a browser sends none on a same-origin `GET`); one that is present must be on the allowlist below, otherwise `403`. It answers `503` when `BRIDGE_API_TOKEN` is unset. The page reads it only once a token is stored and never prompts for one on its own.
-- `GET /api/usage/weekly` is open, like `GET /api/dispatch/history`. It serves no source code and no secrets, but it does name this host, its projects (home-relative; absolute for work outside `$HOME`), its worktrees and its session IDs — metadata about what you work on. That is fine on the loopback default and on the trusted LAN the service binds to. Reach the cockpit from a phone over a tunnel (or a VPN), not by binding it to a network you do not own.
+Every HTTP route that can return private-repo data requires `BRIDGE_API_TOKEN`
+as `Authorization: Bearer <token>`. If the token is unset, those routes answer
+`503`. Only the page itself and `/api/events` (event names, no data) are open.
+
+That is every route the server serves, except the two named open ones:
+
+| Route | Guard |
+|---|---|
+| `/api/tools/*`, `GET`/`POST /api/repos`, `GET /api/repos/{owner}/{name}`, `POST /api/capture/{idea,issue}`, `GET /api/agents`, `GET /api/pipeline`, `GET /api/inbox`, `GET /api/inbox/{owner}/{repo}/{n}`, `GET /api/dispatch/*`, `GET /api/usage/weekly`, `GET /api/overview` | token configured + bearer + allowed `Origin` if one is present |
+| `POST /api/pipeline/{refresh,enrich,dispatch,clear-lock,clear-reenrich}`, `POST /api/inbox/merge` | token configured + bearer + an `Origin` on the allowlist, which these **require** |
+| `GET /api/inbox/diff` | token configured + bearer, and no `Origin` check at all |
+| `GET /api/events`, `/` and the page assets | open |
+
+- Without the token no route serves anything: the cockpit shows the server's
+  `BRIDGE_API_TOKEN not set` message instead of data, and capture and repo
+  creation stop working on that host. Any script that reads these endpoints
+  must send the bearer.
+- A missing `Origin` passes on the reads (a browser sends none on a same-origin
+  `GET`); one that is present must be on the allowlist below, otherwise `403`.
+  The writes reject a missing `Origin` as well, because they change state.
+- `GET /api/usage/weekly` is guarded for the same reason as the rest: it serves
+  no source code and no secrets, but it does name this host, its projects
+  (home-relative; absolute for work outside `$HOME`), its worktrees and its
+  session IDs — metadata about what you work on, private repos included. Reach
+  the cockpit from a phone over a tunnel (or a VPN), not by binding it to a
+  network you do not own.
 - The `Origin` header must be `localhost:<port>`, `127.0.0.1:<port>`, or an entry in `BRIDGE_COCKPIT_ORIGINS` (comma-separated `host[:port]`). The allowlist is explicit and never derived from the request's `Host`, which defends against DNS rebinding.
-- `bridge-serve.service` binds `0.0.0.0:7777` because FlowHub needs `/api/capture` over the LAN. Reads are therefore LAN-open, as they were before; writes still need token and origin.
-- The page stores the token in the browser after you enter it once with the 🔑 button.
+- `bridge-serve.service` binds `0.0.0.0:7777` because FlowHub needs `/api/capture` over the LAN. Everyone who reaches that port needs the token, so a LAN neighbour reads nothing.
+- The page stores the token in the browser after you enter it once with the 🔑 button. It never prompts on its own: a read refused for want of one says so, and a stored token the server rejects opens the dialog once.
 - `BRIDGE_PIPELINE_BOTS` (comma-separated GitHub logins, default
   `github-actions[bot]`) are the identities the merge card trusts for PR
   authorship **and** for the review verdict. A repo whose pipeline runs under
