@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   warns when that is before the reset. Served by the open, read-only
   `GET /api/usage/weekly`, memoized for 60s behind a per-file transcript cache.
   Turns are deduplicated on `(message.id, requestId)`; the dispatch budget rung
-  reads the same scanner since #456, so the two report one number. Everything is
+  does not read them (#432). Everything is
   labelled "this host only" and "API-equivalent", never as the subscription's
   quota, whose weighting Anthropic does not publish. (#452)
 
@@ -126,6 +126,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `bridge dispatch`: the usage-budget rung counts **pipeline spend only**, the
+  runs in its ledger. Claude Code sessions on the host no longer count, so they
+  can no longer refuse every dispatch with `budget-exhausted`. Config keys and
+  defaults are unchanged. (#432)
 - `bridge dispatch`: the run ledger (`~/.cache/bridge/usage.json`) keeps **15
   days** of runs instead of 7. The budget rung reads only its trailing 5h and is
   unaffected; the cockpit's weekly usage view reads the previous weekly window,
