@@ -6,11 +6,44 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/freaxnx01/bridge/internal/agents"
+	"github.com/freaxnx01/bridge/internal/core"
 )
+
+const repoMetaRemediation = "run `bridge list -r --refresh` to populate; basename completion still works"
+
+// repoMetaCacheCheck reports whether repo-meta.json exists, parses, and was
+// refreshed within core.RepoMetaTTL. Warn-only: a stale cache degrades
+// keyword search but breaks nothing.
+func repoMetaCacheCheck(path string, now time.Time) checkResult {
+	const name = "repo-meta.json cache"
+	if _, err := os.Stat(path); err != nil {
+		return checkResult{name: name, status: statusWarn,
+			detail: "not present — meta-keyword TAB fallback has no data", remediate: repoMetaRemediation}
+	}
+	meta, err := core.LoadRepoMeta(path)
+	if err != nil {
+		return checkResult{name: name, status: statusWarn,
+			detail: fmt.Sprintf("unreadable: %v", err), remediate: repoMetaRemediation}
+	}
+	newest, ok := core.NewestRepoMetaFetch(meta)
+	if !ok {
+		return checkResult{name: name, status: statusWarn,
+			detail: "no fetched_at stamps — keyword search reads an unrefreshed cache", remediate: repoMetaRemediation}
+	}
+	age := now.Sub(newest)
+	if age > core.RepoMetaTTL {
+		return checkResult{name: name, status: statusWarn,
+			detail:    fmt.Sprintf("last refreshed %dd ago (older than %dd)", int(age.Hours()/24), int(core.RepoMetaTTL.Hours()/24)),
+			remediate: repoMetaRemediation}
+	}
+	return checkResult{name: name, status: statusPass,
+		detail: fmt.Sprintf("%s (last refreshed %s ago)", path, age.Truncate(time.Minute))}
+}
 
 type checkStatus int
 
@@ -171,21 +204,7 @@ func runDoctorChecks() []checkResult {
 	}
 
 	// 10. repo-meta.json cache (optional — warn only)
-	metaCache := filepath.Join(cacheRoot(), "repo-meta.json")
-	if _, err := os.Stat(metaCache); err == nil {
-		out = append(out, checkResult{
-			name:   "repo-meta.json cache",
-			status: statusPass,
-			detail: metaCache,
-		})
-	} else {
-		out = append(out, checkResult{
-			name:      "repo-meta.json cache",
-			status:    statusWarn,
-			detail:    "not present — meta-keyword TAB fallback has no data",
-			remediate: "run `bridge list -r --refresh` to populate; basename completion still works",
-		})
-	}
+	out = append(out, repoMetaCacheCheck(filepath.Join(cacheRoot(), "repo-meta.json"), time.Now()))
 
 	// 11. Alias completions wired via `complete -F __start_bridge <name>`.
 	// Informational only — every host's alias set is personal. Lists the
