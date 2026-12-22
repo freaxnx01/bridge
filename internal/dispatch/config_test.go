@@ -172,3 +172,28 @@ func TestLoadConfig_MaxAttemptsZero_Disables(t *testing.T) {
 		t.Errorf("MaxAttempts = %d, want 0", c.Limits.MaxAttempts)
 	}
 }
+
+func TestLoadConfig_UsageBlock_ReadOverDefaults(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "dispatch.json")
+	if err := os.WriteFile(path, []byte(`{"usage":{"weekly_reset":"Sun 18:00 Europe/Zurich","weekly_budget_usd":900}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Usage.WeeklyReset != "Sun 18:00 Europe/Zurich" || c.Usage.WeeklyBudgetUSD != 900 || c.Usage.ContextThresholdTokens != 200000 {
+		t.Fatalf("usage = %+v", c.Usage)
+	}
+	if c.Budget.WindowHours != 5 {
+		t.Fatalf("budget defaults lost: %+v", c.Budget)
+	}
+}
+
+func TestDefaultConfig_Usage_UnsetResetDefaultThreshold(t *testing.T) {
+	u := DefaultConfig().Usage
+	if u.WeeklyReset != "" || u.WeeklyBudgetUSD != 0 || u.ContextThresholdTokens != 200000 {
+		t.Fatalf("defaults = %+v", u)
+	}
+}

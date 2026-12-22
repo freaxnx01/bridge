@@ -442,6 +442,36 @@ func TestRecordRunsBooksEveryRunAndPrunesOldHistory(t *testing.T) {
 	}
 }
 
+// The weekly usage view reads the previous weekly window, up to 14 days back.
+func TestRecordRuns_TenDayOldRun_Retained(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	now := time.Now().UTC()
+	path := dispatchLedgerPath()
+	if err := usage.WriteLedger(path, usage.Ledger{Runs: []usage.Run{
+		{At: now.AddDate(0, 0, -10), Repo: "kept", Issue: 1, EstUSD: 2},
+		{At: now.AddDate(0, 0, -16), Repo: "dropped", Issue: 2, EstUSD: 2},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordRuns(path, []usage.Run{{At: now, Repo: "bridge", Issue: 3, EstUSD: 2}}, now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := usage.LoadLedger(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byRepo := map[string]bool{}
+	for _, r := range got.Runs {
+		byRepo[r.Repo] = true
+	}
+	if !byRepo["kept"] || !byRepo["bridge"] || byRepo["dropped"] {
+		t.Fatalf("want the 10-day run and the new one kept, the 16-day one dropped, got %+v", got.Runs)
+	}
+	if len(got.Runs) != 2 {
+		t.Fatalf("want exactly 2 runs, got %+v", got.Runs)
+	}
+}
+
 func TestRecordRunsNoRunsLeavesTheLedgerAlone(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	if err := recordRuns(dispatchLedgerPath(), nil, time.Now()); err != nil {

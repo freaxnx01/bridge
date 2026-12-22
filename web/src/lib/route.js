@@ -1,9 +1,10 @@
 // The cockpit is one page, so a view is addressed by the URL hash:
-// `#inbox`, `#pipeline`, `#dispatcher`, `#arch`, and `#inbox/<owner>/<repo>/<n>`
-// for one issue's detail. Anything else is the Inbox — a link from a report or
-// a notification must never land on an error page.
+// `#inbox`, `#pipeline`, `#dispatcher`, `#stats`, `#arch`, and
+// `#inbox/<owner>/<repo>/<n>` for one issue's detail. Anything else is the
+// Inbox — a link from a report or a notification must never land on an error
+// page.
 
-const views = ['inbox', 'pipeline', 'dispatcher', 'arch']
+const views = ['inbox', 'pipeline', 'dispatcher', 'stats', 'arch']
 
 const inbox = () => ({ view: 'inbox', detail: null })
 

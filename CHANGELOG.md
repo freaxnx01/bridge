@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Cockpit **Stats** area (`#stats`): where this host's Claude subscription went
+  in the current and previous weekly window. API-equivalent cost is broken down
+  by source (interactive / autopilot enrich / pipeline), project, session,
+  model, main vs. subagent, token class, context size and day, with a burn-rate
+  projection to the reset. The window comes from `usage.weekly_reset` in
+  `dispatch.json` (`"Sun 18:00 Europe/Zurich"`, DST-safe); unset or unparseable
+  shows a rolling 7 days with a banner rather than guessing a weekday. With
+  `usage.weekly_budget_usd` set, the page names the day the pace reaches it and
+  warns when that is before the reset. Served by the open, read-only
+  `GET /api/usage/weekly`, memoized for 60s behind a per-file transcript cache.
+  Turns are deduplicated on `(message.id, requestId)`, which the dispatch budget
+  rung deliberately still does not do — changing what a spend gate measures is a
+  separate decision, so the two figures disagree by roughly 2x. Everything is
+  labelled "this host only" and "API-equivalent", never as the subscription's
+  quota, whose weighting Anthropic does not publish. (#452)
+
 - `bridge mcp serve` / `bridge serve`: **one log line per request** — method,
   tool, forge/owner/repo, duration and outcome (`ok` Info, `tool_error` Warn,
   `transport_error` Error, or Warn when it is a 4xx refused before any tool ran,
@@ -102,6 +118,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `bridge dispatch`: the run ledger (`~/.cache/bridge/usage.json`) keeps **15
+  days** of runs instead of 7. The budget rung reads only its trailing 5h and is
+  unaffected; the cockpit's weekly usage view reads the previous weekly window,
+  which reaches up to 14 days back. (#452)
 - `bridge dispatch`: the **attempt cap** counts the run reports of every login
   in `BRIDGE_PIPELINE_BOTS` (unset means `github-actions[bot]` alone, unchanged
   behaviour) instead of a hardcoded `github-actions[bot]`, for the tick, the

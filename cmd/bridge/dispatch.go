@@ -498,6 +498,10 @@ func applyDecisionsBooked(ctx context.Context, ds []dispatch.Decision, state dis
 	return runs, errors.Join(dispatchErr, ledgerErr, stateErr)
 }
 
+// ledgerRetentionDays is how much run history the ledger keeps. It is set by
+// its longest reader, the cockpit's previous weekly window.
+const ledgerRetentionDays = 15
+
 // recordRuns appends runs to the ledger and trims history outside the window
 // anyone reads.
 //
@@ -518,9 +522,10 @@ func recordRuns(path string, runs []usage.Run, now time.Time) error {
 	for _, r := range runs {
 		ledger.Append(r)
 	}
-	// Only the trailing window is ever summed; a week of history is plenty for
-	// calibration and keeps the file bounded.
-	ledger.Prune(now.AddDate(0, 0, -7))
+	// The budget rung sums only its trailing 5h, but the cockpit's weekly usage
+	// view reads the previous weekly window, which reaches up to 14 days back.
+	// 15 days covers it and still keeps the file small.
+	ledger.Prune(now.AddDate(0, 0, -ledgerRetentionDays))
 	if err := usage.WriteLedger(path, ledger); err != nil {
 		return fmt.Errorf("write usage ledger: %w", err)
 	}
