@@ -87,3 +87,14 @@ Other sites on the same commit:
 ## Left to the builder
 
 - The exact error wording, as long as it names `BRIDGE_FORGEJO_API`.
+
+## Assumptions
+
+- **A1** [confirmed] Question: what happens when the Forgejo API base is missing? Answer: "Fail fast, kein Default" (remove the codeberg.org default entirely; a missing base aborts with a clear error; no token may ever reach a foreign host).
+- **A2** [med] Token and base come from one `direnv exec` scope, which passes the process env through; `.envrc` wins. Rejected: PR #356's env-wins order. `internal/remote/remote.go:295-306`.
+- **A3** [med] Only the Forgejo default is removed; GitHub and GitLab defaults stay, though a self-hosted GitLab token would reach `gitlab.com` (`internal/forge/gitlab.go:20-27`). Rejected: widening to all forges.
+- **A4** [med] `clientFor` stays env-only (`cmd/bridge/issues.go:80-96`): with no token in env, `bridge issues` and nav skip Forgejo silently. This narrows original AC 2; no token is found, so none can leak. Rejected: migrating to direnv.
+- **A5** [med] "Abort" means the Forgejo operation: multi-forge commands keep other results and return the error (`cmd/bridge/issues.go:55-75`). Rejected: discarding all.
+- **A6** [high] With a token and no base, the MCP resolver returns a client whose calls fail with the named error. Rejected: no client (PR #356), which reads as "not configured".
+
+Depends on #324.
