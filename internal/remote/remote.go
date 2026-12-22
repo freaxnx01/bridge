@@ -359,14 +359,6 @@ func ForgejoCredentials(roots []string) (token, api string, ok bool) {
 	return "", "", false
 }
 
-// ForgejoToken is ForgejoCredentials without the API base. Deprecated: it lets
-// a caller pair the token with a base from somewhere else (#204); use
-// ForgejoCredentials.
-func ForgejoToken(roots []string) (string, bool) {
-	tok, _, ok := ForgejoCredentials(roots)
-	return tok, ok
-}
-
 // apiBase resolves a BRIDGE_*_API base URL: the per-forge .envrc value (direnv
 // scope) wins, falling back to the process env. The API base lives next to the
 // token in each forge's .envrc, so reading os.Getenv alone misses it when
