@@ -86,11 +86,14 @@ func issueCreatorFor(forgeName, owner string) (capture.IssueCreator, error) {
 		}
 		return forge.NewGithubClient(tok, os.Getenv("BRIDGE_GITHUB_API")), nil
 	case "forgejo":
-		tok, ok := remote.ForgejoToken(reposRoots())
+		tok, api, ok := remote.ForgejoCredentials(reposRoots())
 		if !ok {
 			return nil, fmt.Errorf("no forgejo token (need a git-forgejo .envrc with FORGEJO_TOKEN)")
 		}
-		return forge.NewForgejoClient(tok, os.Getenv("BRIDGE_FORGEJO_API")), nil
+		if api == "" {
+			return nil, forge.ErrNoForgejoAPI
+		}
+		return forge.NewForgejoClient(tok, api), nil
 	default:
 		return nil, fmt.Errorf("forge %q is not supported for issue capture", forgeName)
 	}

@@ -373,8 +373,11 @@ func runMCPServe(cmd *cobra.Command, _ []string) error {
 // forgeTokenLookup is the seam for token resolution; production uses the
 // direnv-backed internal/remote functions, tests inject fakes.
 type forgeTokenLookup struct {
-	github  func(roots []string, owner string) (string, bool)
-	forgejo func(roots []string) (string, bool)
+	github func(roots []string, owner string) (string, bool)
+	// forgejo returns the token together with the API base it was resolved
+	// with. The two travel as a pair so the token can never be attached to a
+	// base that came from somewhere else (#204).
+	forgejo func(roots []string) (token, api string, ok bool)
 }
 
 // clientForMCP builds the Deps.ClientFor resolver: per-owner GitHub tokens and
@@ -382,7 +385,7 @@ type forgeTokenLookup struct {
 func clientForMCP(roots []string) func(forgeName, owner string) forge.Client {
 	return clientForMCPWith(roots, forgeTokenLookup{
 		github:  remote.GitHubToken,
-		forgejo: remote.ForgejoToken,
+		forgejo: remote.ForgejoCredentials,
 	})
 }
 
@@ -405,14 +408,23 @@ func clientForMCPWith(roots []string, lookup forgeTokenLookup) func(forgeName, o
 					return lookup.github(roots, owner)
 				})
 		case "forgejo":
-			tok, ok := lookup.forgejo(roots)
+			tok, api, ok := lookup.forgejo(roots)
 			if !ok {
 				return nil
 			}
-			return forge.NewForgejoClient(tok, os.Getenv("BRIDGE_FORGEJO_API")).
+			// A missing base still yields a client: its calls fail naming
+			// BRIDGE_FORGEJO_API, which tells the user more than an
+			// unconfigured-looking nil would.
+			return forge.NewForgejoClient(tok, api).
 				WithTokenRefresh(func() (string, bool) {
 					slog.Info("forge returned 401; re-resolving token", "forge", "forgejo", "owner", owner)
-					return lookup.forgejo(roots)
+					next, nextAPI, ok := lookup.forgejo(roots)
+					if !ok || nextAPI != api {
+						// The .envrc now points at a different instance, so
+						// its token is not ours to replay against this host.
+						return "", false
+					}
+					return next, true
 				})
 		}
 		return nil

@@ -56,25 +56,16 @@ func newCreateCmd() *cobra.Command {
 }
 
 // forgejoTargetDir resolves the per-user git-forgejo directory and the env
-// values bridge needs to talk to the Forgejo instance. Both FORGEJO_TOKEN and
-// BRIDGE_FORGEJO_API are loaded from the directory's .envrc (via direnv) and
-// fall back to the process env when direnv has nothing to say. This lets a
-// self-hosted user keep both `export FORGEJO_TOKEN=…` and
-// `export BRIDGE_FORGEJO_API=https://git.example.com` next to each other in
-// the same .envrc instead of having to set the API URL globally.
+// values bridge needs to talk to the Forgejo instance. FORGEJO_TOKEN and
+// BRIDGE_FORGEJO_API come as a pair from that directory's scope (see
+// remote.ForgejoEnv), so a self-hosted user can keep both
+// `export FORGEJO_TOKEN=…` and `export BRIDGE_FORGEJO_API=https://git.example.com`
+// next to each other in the same .envrc instead of setting the API URL globally.
 func forgejoTargetDir() (dir, token, api string, err error) {
 	for _, root := range reposRoots() {
 		d := filepath.Join(root, "git-forgejo")
 		if dirExists(d) {
-			env := remote.EnvFromDirenv(d, []string{"FORGEJO_TOKEN", "BRIDGE_FORGEJO_API"})
-			tok := env["FORGEJO_TOKEN"]
-			if tok == "" {
-				tok = os.Getenv("FORGEJO_TOKEN")
-			}
-			a := env["BRIDGE_FORGEJO_API"]
-			if a == "" {
-				a = os.Getenv("BRIDGE_FORGEJO_API")
-			}
+			tok, a := remote.ForgejoEnv(d)
 			return d, tok, a, nil
 		}
 	}

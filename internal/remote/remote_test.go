@@ -131,22 +131,73 @@ func TestGitHubToken_ResolvesOwnerScope(t *testing.T) {
 	}
 }
 
-func TestForgejoToken_ResolvesFromGitForgejoDir(t *testing.T) {
+func TestForgejoCredentials_ResolvesFromGitForgejoDir(t *testing.T) {
 	root := t.TempDir()
 	mustMkdirEnvrc(t, filepath.Join(root, "git-forgejo"))
 	t.Setenv("FORGEJO_TOKEN", "fj-tok")
 
-	tok, ok := ForgejoToken([]string{root})
+	tok, _, ok := ForgejoCredentials([]string{root})
 	if !ok || tok != "fj-tok" {
-		t.Errorf("ForgejoToken = %q,%v, want fj-tok,true", tok, ok)
+		t.Errorf("ForgejoCredentials = %q,%v, want fj-tok,true", tok, ok)
 	}
 }
 
-func TestForgejoToken_NoneFound(t *testing.T) {
+func TestForgejoCredentials_NoneFound(t *testing.T) {
 	root := t.TempDir() // no git-forgejo dir
 	t.Setenv("FORGEJO_TOKEN", "")
-	if _, ok := ForgejoToken([]string{root}); ok {
+	if _, _, ok := ForgejoCredentials([]string{root}); ok {
 		t.Errorf("missing git-forgejo dir should not resolve")
+	}
+}
+
+// TestForgejoCredentials_PairsFromOneScope pins #204: the base must come from
+// the same scope that yielded the token (the process env counts, since direnv
+// passes it through), never borrowed from a different root's .envrc.
+func TestForgejoCredentials_PairsFromOneScope(t *testing.T) {
+	if _, err := exec.LookPath("direnv"); err != nil {
+		t.Skip("direnv not installed")
+	}
+	xdg := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", filepath.Join(xdg, "data"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(xdg, "cfg"))
+	t.Setenv("FORGEJO_TOKEN", "")
+
+	mkRoot := func(envrc string) string {
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(root, "git-forgejo")
+		mustMkdirEnvrc(t, dir)
+		if err := os.WriteFile(filepath.Join(dir, ".envrc"), []byte(envrc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("direnv", "allow", dir).CombinedOutput(); err != nil {
+			t.Fatalf("direnv allow: %v: %s", err, out)
+		}
+		return root
+	}
+	tokenOnly := mkRoot("export FORGEJO_TOKEN=a-tok\n")
+	both := mkRoot("export FORGEJO_TOKEN=b-tok\nexport BRIDGE_FORGEJO_API=https://b.example\n")
+
+	tests := []struct {
+		name, envAPI     string
+		roots            []string
+		wantTok, wantAPI string
+	}{
+		{"both in envrc", "", []string{both}, "b-tok", "https://b.example"},
+		{"base only on the service", "https://svc.example", []string{tokenOnly}, "a-tok", "https://svc.example"},
+		{"no base anywhere", "", []string{tokenOnly}, "a-tok", ""},
+		{"base not borrowed from another root", "", []string{tokenOnly, both}, "a-tok", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("BRIDGE_FORGEJO_API", tt.envAPI)
+			tok, api, ok := ForgejoCredentials(tt.roots)
+			if !ok || tok != tt.wantTok || api != tt.wantAPI {
+				t.Errorf("got %q,%q,%v want %q,%q,true", tok, api, ok, tt.wantTok, tt.wantAPI)
+			}
+		})
 	}
 }
 

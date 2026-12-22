@@ -177,6 +177,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `GET /api/overview` now requires the bearer token (`BRIDGE_API_TOKEN`, `503` when unset) and rejects a foreign `Origin`. Since it resolves per-owner direnv tokens, it can list issue titles and URLs from private repos, and it was the only data route mounted without a guard. Callers other than the cockpit page must now send `Authorization: Bearer <token>` (#324).
 - The pipeline write endpoints (`refresh`, `enrich`, `dispatch`) require an Origin from an explicit allowlist (`localhost`/`127.0.0.1` on the serve port plus `BRIDGE_COCKPIT_ORIGINS`) as well as the bearer token, defending against DNS rebinding and CSRF. They fail closed with `503` when `BRIDGE_API_TOKEN` is unset.
+- Forgejo: removed the silent `codeberg.org` default, which received a self-hosted token when `BRIDGE_FORGEJO_API` was unset. Token and API base are now resolved as a pair, and commands fail when the base is missing. **Codeberg users must now set `BRIDGE_FORGEJO_API=https://codeberg.org`** (#204).
 - `forge.ListRepos` (GitHub, Forgejo, GitLab) now **returns archived repos with `Archived: true`** instead of silently dropping them, so callers decide. The `list_repos` MCP tool, `bridge list -r` (text and `--json`), the `bridge open -r` clone picker and nav's clone-on-select rows filter them explicitly, so all four behave exactly as before. (#292)
 
 ### Fixed
