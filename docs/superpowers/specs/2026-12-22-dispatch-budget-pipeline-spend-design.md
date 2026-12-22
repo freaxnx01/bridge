@@ -96,6 +96,8 @@ bill a private subscription also needs a check (#456 carries `billing:team`).
   the operator share one subscription.
 - The live `~/.config/bridge/dispatch.json` has `budget_rung: false` in both
   windows. Nothing changes until the operator turns it on.
+- `budget.pricing` no longer affects the rung; only the Stats view still reads it
+  (`internal/api/usage.go`).
 - `bridge dispatch status` and the cockpit gate strip show much smaller figures,
   and they no longer match the Stats view's totals.
 - #456's two `MeasureWindowUSD` dedup tests are removed with the behaviour they
