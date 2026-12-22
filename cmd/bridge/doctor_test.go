@@ -256,14 +256,26 @@ func TestRepoMetaCacheCheck(t *testing.T) {
 	}{
 		{name: "missing file warns", content: "", wantStatus: statusWarn, wantDetail: "not present"},
 		{name: "invalid json warns", content: "{bad", wantStatus: statusWarn, wantDetail: "unreadable"},
-		{name: "no fetched_at stamps warns",
-			content: `{"github/a/public/r":{"description":"x"}}`, wantStatus: statusWarn, wantDetail: "no fetched_at"},
+		{name: "no refreshed_at stamps warns",
+			content: `{"github/a/public/r":{"description":"x"}}`, wantStatus: statusWarn, wantDetail: "no refreshed_at"},
 		{name: "newest stamp older than 7d warns",
-			content:    fmt.Sprintf(`{"a":{"fetched_at":%d},"b":{"fetched_at":%d}}`, now.Unix()-30*day, now.Unix()-8*day),
+			content:    fmt.Sprintf(`{"a":{"refreshed_at":%d},"b":{"refreshed_at":%d}}`, now.Unix()-30*day, now.Unix()-8*day),
 			wantStatus: statusWarn, wantDetail: "8d ago"},
+		{name: "a part-day over the TTL reports the hours too",
+			content:    fmt.Sprintf(`{"a":{"refreshed_at":%d}}`, now.Unix()-7*day-12*3600),
+			wantStatus: statusWarn, wantDetail: "7d12h ago (older than 7d)"},
 		{name: "one fresh entry passes despite an old one",
-			content:    fmt.Sprintf(`{"a":{"fetched_at":%d},"b":{"fetched_at":%d}}`, now.Unix()-30*day, now.Unix()-3600),
+			content:    fmt.Sprintf(`{"a":{"refreshed_at":%d},"b":{"refreshed_at":%d}}`, now.Unix()-30*day, now.Unix()-3600),
 			wantStatus: statusPass, wantDetail: "last refreshed"},
+		// The symptom behind #281: a clone stamps fetched_at on its own entry.
+		// Reading that as the cache's age hides a refresh that never ran.
+		{name: "a fresh clone-time fetched_at does not hide a stale cache",
+			content: fmt.Sprintf(`{"a":{"refreshed_at":%d,"fetched_at":%d},"b":{"fetched_at":%d}}`,
+				now.Unix()-30*day, now.Unix()-30*day, now.Unix()-120),
+			wantStatus: statusWarn, wantDetail: "30d ago (older than 7d)"},
+		{name: "a clone into a never-refreshed cache warns",
+			content:    fmt.Sprintf(`{"a":{"fetched_at":%d}}`, now.Unix()-120),
+			wantStatus: statusWarn, wantDetail: "no refreshed_at"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

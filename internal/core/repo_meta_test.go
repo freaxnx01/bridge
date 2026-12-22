@@ -145,7 +145,7 @@ func TestSaveRepoMeta_WrittenFileFeedsMergeRepoMeta(t *testing.T) {
 	}
 }
 
-func TestNewestRepoMetaFetch(t *testing.T) {
+func TestNewestRepoMetaRefresh(t *testing.T) {
 	tests := []struct {
 		name   string
 		meta   map[string]RepoMeta
@@ -153,15 +153,20 @@ func TestNewestRepoMetaFetch(t *testing.T) {
 		wantOK bool
 	}{
 		{name: "empty map has no stamp", meta: map[string]RepoMeta{}, wantOK: false},
-		{name: "entries without fetched_at have no stamp",
+		{name: "entries without refreshed_at have no stamp",
 			meta: map[string]RepoMeta{"a": {Description: "x"}, "b": {}}, wantOK: false},
+		{name: "a clone-time fetched_at is not a refresh stamp",
+			meta: map[string]RepoMeta{"a": {FetchedAt: 900}, "b": {}}, wantOK: false},
 		{name: "newest stamp wins over an older one",
-			meta: map[string]RepoMeta{"a": {FetchedAt: 100}, "b": {FetchedAt: 300}, "c": {}},
+			meta: map[string]RepoMeta{"a": {RefreshedAt: 100}, "b": {RefreshedAt: 300}, "c": {}},
 			want: 300, wantOK: true},
+		{name: "a newer fetched_at does not outrank the refresh stamp",
+			meta: map[string]RepoMeta{"a": {RefreshedAt: 100}, "b": {FetchedAt: 9000}},
+			want: 100, wantOK: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ok := NewestRepoMetaFetch(tt.meta)
+			got, ok := NewestRepoMetaRefresh(tt.meta)
 			if ok != tt.wantOK {
 				t.Fatalf("ok = %v, want %v", ok, tt.wantOK)
 			}

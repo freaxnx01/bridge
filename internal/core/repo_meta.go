@@ -22,7 +22,12 @@ type RepoMeta struct {
 	Topics        []string `json:"topics,omitempty"`
 	DefaultBranch string   `json:"default_branch,omitempty"`
 	RemoteURL     string   `json:"remote_url,omitempty"`
-	FetchedAt     int64    `json:"fetched_at,omitempty"` // Unix seconds of the last refresh
+	FetchedAt     int64    `json:"fetched_at,omitempty"` // Unix seconds this entry last got forge data
+	// RefreshedAt is the Unix second of the full `bridge list -r --refresh`
+	// that wrote this entry. A clone-time upsert stamps FetchedAt on its one
+	// entry and leaves this alone, so the two cannot be confused: only this
+	// one says anything about the cache as a whole.
+	RefreshedAt int64 `json:"refreshed_at,omitempty"`
 }
 
 // LoadRepoMeta reads the on-disk metadata cache. Missing file → empty map, no error.
@@ -88,20 +93,33 @@ func RepoMetaKey(roots []string, repoPath string) string {
 	return bestRelUnder(roots, repoPath)
 }
 
-// NewestRepoMetaFetch returns the most recent fetched_at across meta, and false
-// when no entry carries one. The newest stamp, not the oldest, measures the
-// cache's age: a clone whose forge keeps failing keeps its old entry by design.
-func NewestRepoMetaFetch(meta map[string]RepoMeta) (time.Time, bool) {
+// NewestRepoMetaRefresh returns the most recent refreshed_at across meta, and
+// false when no entry carries one. It deliberately ignores fetched_at: a single
+// clone stamps that on its own entry, which would otherwise push the cache's
+// reported age back to zero while every other entry stayed frozen.
+//
+// The newest stamp, not the oldest, measures the cache's age: a clone whose
+// forge keeps failing keeps its old entry — and its old stamp — by design.
+func NewestRepoMetaRefresh(meta map[string]RepoMeta) (time.Time, bool) {
 	var newest int64
 	for _, m := range meta {
-		if m.FetchedAt > newest {
-			newest = m.FetchedAt
+		if m.RefreshedAt > newest {
+			newest = m.RefreshedAt
 		}
 	}
 	if newest == 0 {
 		return time.Time{}, false
 	}
 	return time.Unix(newest, 0), true
+}
+
+// LockRepoMeta blocks until it holds the write lock for the cache at path.
+// Every read-modify-write of the file must take it: a full refresh and a
+// clone-time upsert both rewrite the whole map, so unsynchronized they lose
+// each other's entries — AtomicWrite rules out a torn file, not a lost update.
+// Release the returned lock exactly once.
+func LockRepoMeta(path string) (store.Lock, error) {
+	return store.AcquireLock(path + ".lock")
 }
 
 // SaveRepoMeta atomically writes the metadata cache. A nil map writes an empty

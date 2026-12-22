@@ -12,8 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bridge doctor` warns when `repo-meta.json` was last refreshed more than 7
   days ago, or carries no refresh stamps at all. It previously PASSed on any
   file that merely existed, which is how the frozen cache behind #281 went
-  unnoticed. Still warn-only — a stale cache degrades keyword search but breaks
-  nothing. (#281)
+  unnoticed. The age comes from `refreshed_at`, which only a full
+  `bridge list -r --refresh` writes, so a single clone cannot silence the
+  warning for another week. A cache written before this release carries no
+  `refreshed_at` and warns until the next refresh. Still warn-only — a stale
+  cache degrades keyword search but breaks nothing. (#281)
 
 - Cockpit **Stats** area (`#stats`): where this host's Claude subscription went
   in the current and previous weekly window. API-equivalent cost is broken down
@@ -202,7 +205,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `bridge list -r --refresh`. Only the full refresh wrote the cache, so a newly
   cloned repo stayed invisible to keyword lookup until then. The write is
   best-effort: a cache that cannot be read or written warns on stderr and never
-  fails a clone that succeeded. (#281)
+  fails a clone that succeeded. Both writers — the clone-time update and the
+  full refresh — now hold the cache's write lock while they rewrite it, so a
+  clone that lands during a refresh is no longer silently dropped. (#281)
 
 - `bridge dispatch`: the global and per-repo WIP caps count only open PRs
   opened by a trusted pipeline identity (`BRIDGE_PIPELINE_BOTS`). Hand-written

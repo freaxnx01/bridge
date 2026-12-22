@@ -30,19 +30,31 @@ func repoMetaCacheCheck(path string, now time.Time) checkResult {
 		return checkResult{name: name, status: statusWarn,
 			detail: fmt.Sprintf("unreadable: %v", err), remediate: repoMetaRemediation}
 	}
-	newest, ok := core.NewestRepoMetaFetch(meta)
+	newest, ok := core.NewestRepoMetaRefresh(meta)
 	if !ok {
 		return checkResult{name: name, status: statusWarn,
-			detail: "no fetched_at stamps — keyword search reads an unrefreshed cache", remediate: repoMetaRemediation}
+			detail: "no refreshed_at stamps — keyword search reads an unrefreshed cache", remediate: repoMetaRemediation}
 	}
 	age := now.Sub(newest)
 	if age > core.RepoMetaTTL {
 		return checkResult{name: name, status: statusWarn,
-			detail:    fmt.Sprintf("last refreshed %dd ago (older than %dd)", int(age.Hours()/24), int(core.RepoMetaTTL.Hours()/24)),
+			detail:    fmt.Sprintf("last refreshed %s ago (older than %dd)", humanAge(age), int(core.RepoMetaTTL.Hours()/24)),
 			remediate: repoMetaRemediation}
 	}
 	return checkResult{name: name, status: statusPass,
 		detail: fmt.Sprintf("%s (last refreshed %s ago)", path, age.Truncate(time.Minute))}
+}
+
+// humanAge renders a cache age in days plus the leftover hours. Days alone
+// floor, so a cache refreshed 7d12h ago would read "7d ago (older than 7d)" —
+// a warning that argues with itself. The hours are dropped when they are zero.
+func humanAge(age time.Duration) string {
+	days := int(age.Hours()) / 24
+	hours := int(age.Hours()) % 24
+	if hours == 0 {
+		return fmt.Sprintf("%dd", days)
+	}
+	return fmt.Sprintf("%dd%dh", days, hours)
 }
 
 type checkStatus int

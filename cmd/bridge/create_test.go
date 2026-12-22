@@ -311,7 +311,49 @@ func TestCreateAndClone_MetaWriteFails_StillSucceeds(t *testing.T) {
 	cloneFn = func(string, string) error { return nil }
 	defer func() { cloneFn = orig }()
 
-	if _, _, err := createAndClone(context.Background(), "proj", "github", false); err != nil {
+	var err error
+	stderr := captureStderr(t, func() {
+		_, _, err = createAndClone(context.Background(), "proj", "github", false)
+	})
+	if err != nil {
 		t.Fatalf("a failing meta upsert must not fail the clone: %v", err)
 	}
+	// The other half of the best-effort contract: silently swallowing the
+	// failure would leave the user with a repo keyword search cannot find.
+	if !strings.Contains(stderr, "repo-meta.json not updated") {
+		t.Errorf("stderr = %q, want a warning that the cache was not updated", stderr)
+	}
+}
+
+// captureStderr returns what fn writes to os.Stderr. The clone-time cache
+// warning goes there directly rather than through a command's output writer,
+// so there is no other seam to assert on.
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := os.Stderr
+	os.Stderr = w
+	defer func() { os.Stderr = orig }()
+
+	read := make(chan string, 1)
+	go func() {
+		var buf bytes.Buffer
+		if _, err := buf.ReadFrom(r); err != nil {
+			buf.WriteString("captureStderr: read: " + err.Error())
+		}
+		read <- buf.String()
+	}()
+
+	fn()
+	if err := w.Close(); err != nil { // ends the reader's copy
+		t.Fatal(err)
+	}
+	out := <-read
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
