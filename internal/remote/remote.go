@@ -150,6 +150,26 @@ func mergeRefIntoMeta(prev core.RepoMeta, ref forge.RepoRef, now time.Time) core
 	return merged
 }
 
+// UpsertRepoMeta merges ref into the repo-meta.json entry for the clone at
+// repoPath and writes the file back, leaving every other entry untouched.
+// Used right after a clone, when the ref that discovered the repo is in hand,
+// so a new clone is keyword-searchable before the next full refresh.
+//
+// An unreadable cache is returned as an error and not written: saving a
+// one-entry map over it would drop every other repo's metadata.
+func UpsertRepoMeta(metaPath string, roots []string, repoPath string, ref forge.RepoRef, now time.Time) error {
+	meta, err := core.LoadRepoMeta(metaPath)
+	if err != nil {
+		return fmt.Errorf("load repo meta %s: %w", metaPath, err)
+	}
+	key := core.RepoMetaKey(roots, repoPath)
+	meta[key] = mergeRefIntoMeta(meta[key], ref, now)
+	if err := core.SaveRepoMeta(metaPath, meta); err != nil {
+		return fmt.Errorf("save repo meta %s: %w", metaPath, err)
+	}
+	return nil
+}
+
 // discoverRemoteTargets walks the well-known repos-root layout patterns and
 // emits one target per .envrc-marked directory:
 //
