@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/freaxnx01/bridge/internal/api"
 	"github.com/freaxnx01/bridge/internal/capture"
 	"github.com/freaxnx01/bridge/internal/core"
 	"github.com/freaxnx01/bridge/internal/forge"
@@ -74,10 +75,18 @@ func resolveIssueTarget(target string, repos []core.Repo) (issueTarget, error) {
 	return issueTarget{Owner: match.Owner, Repo: match.Name, Forge: match.Forge}, nil
 }
 
-// issueCreatorFor picks the right forge client (with its token) for creating an
-// issue on the given forge/owner. Shared by the CLI and the WebUI capture paths
-// so both the alias and owner/repo flows select the client identically.
-func issueCreatorFor(forgeName, owner string) (capture.IssueCreator, error) {
+// captureClient is what both capture flows need from a forge client: writing a
+// file (ideas) and creating an issue. Both forge clients satisfy it, so one
+// selector serves both purposes.
+type captureClient interface {
+	capture.FileWriter
+	capture.IssueCreator
+}
+
+// captureClientFor picks the right forge client (with its token) for capturing
+// on the given forge/owner. purpose names the flow in the unsupported-forge
+// error ("issue capture" / "idea capture"); it switches no behaviour.
+func captureClientFor(forgeName, owner, purpose string) (captureClient, error) {
 	switch forgeName {
 	case "github":
 		tok, ok := remote.GitHubToken(reposRoots(), owner)
@@ -95,8 +104,29 @@ func issueCreatorFor(forgeName, owner string) (capture.IssueCreator, error) {
 		}
 		return forge.NewForgejoClient(tok, api), nil
 	default:
-		return nil, fmt.Errorf("forge %q is not supported for issue capture", forgeName)
+		return nil, fmt.Errorf("forge %q is not supported for %s", forgeName, purpose)
 	}
+}
+
+// issueCreatorFor picks the right forge client (with its token) for creating an
+// issue on the given forge/owner. Shared by the CLI and the WebUI capture paths
+// so both the alias and owner/repo flows select the client identically.
+func issueCreatorFor(forgeName, owner string) (capture.IssueCreator, error) {
+	cl, err := captureClientFor(forgeName, owner, "issue capture")
+	if err != nil {
+		return nil, err
+	}
+	return cl, nil
+}
+
+// ideaWriterFor picks the right forge client (with its token) for writing an
+// idea on the given forge/owner.
+func ideaWriterFor(forgeName, owner string) (capture.FileWriter, error) {
+	cl, err := captureClientFor(forgeName, owner, "idea capture")
+	if err != nil {
+		return nil, err
+	}
+	return cl, nil
 }
 
 var captureIssueCmd = &cobra.Command{
@@ -177,6 +207,25 @@ func resolveCaptureTarget(target, ideasLabRepo string, repos []core.Repo) (captu
 		return capture.Target{}, fmt.Errorf("no github repo named %q", target)
 	}
 	return capture.Target{Owner: match.Owner, Repo: match.Name}, nil
+}
+
+// resolveIdeaDestination maps a capture-idea request to its target repo and
+// that repo's forge. An alias resolves against the discovered repos and carries
+// its own forge, so an alias on a forgejo repo captures there; the --target
+// forms are github-only by design (see resolveCaptureTarget).
+func resolveIdeaDestination(p api.IdeaParams, ideasLabRepo string, repos []core.Repo) (capture.Target, string, error) {
+	if p.Alias != "" {
+		r, err := core.ResolveAlias(p.Alias, repos)
+		if err != nil {
+			return capture.Target{}, "", err // ErrAliasNotFound / ErrAliasAmbiguous → mapped by the handler
+		}
+		return capture.Target{Owner: r.Owner, Repo: r.Name}, r.Forge, nil
+	}
+	tgt, err := resolveCaptureTarget(p.Target, ideasLabRepo, repos)
+	if err != nil {
+		return capture.Target{}, "", err
+	}
+	return tgt, "github", nil
 }
 
 func runCaptureIdea(cmd *cobra.Command, args []string) error {
