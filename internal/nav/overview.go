@@ -59,7 +59,7 @@ func (m Model) updateOverviewKeys(msg tea.KeyMsg) (Model, tea.Cmd) {
 	case "down", "j":
 		m.ovMove(1)
 	case "enter":
-		m.status = m.ovSelectedTarget()
+		m.setStatusInfo(m.ovSelectedTarget())
 	}
 	return m, nil
 }

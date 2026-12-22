@@ -58,7 +58,34 @@ type Model struct {
 	agentsState       loadState
 	agentsUnavailable bool
 
-	status string
+	status     string
+	statusKind statusKind
+}
+
+// statusKind is the severity of Model.status, so the footer can render a
+// failure as a failure instead of in the same neutral style as progress.
+// statusInfo is the zero value: a notice is only an error when a site says so.
+type statusKind int
+
+const (
+	statusInfo statusKind = iota
+	statusError
+)
+
+// setStatusError records text as a failure notice.
+func (m *Model) setStatusError(text string) {
+	m.status, m.statusKind = text, statusError
+}
+
+// setStatusInfo records text as a progress or information notice.
+func (m *Model) setStatusInfo(text string) {
+	m.status, m.statusKind = text, statusInfo
+}
+
+// clearStatus returns the footer to the settled state. It resets the severity
+// as well as the text, so an error never carries over into the next notice.
+func (m *Model) clearStatus() {
+	m.status, m.statusKind = "ready", statusInfo
 }
 
 func initialModel(cfg Config) Model {
