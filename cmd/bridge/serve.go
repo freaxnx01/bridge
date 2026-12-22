@@ -24,7 +24,6 @@ import (
 	"github.com/freaxnx01/bridge/internal/dispatch"
 	"github.com/freaxnx01/bridge/internal/forge"
 	imcp "github.com/freaxnx01/bridge/internal/mcp"
-	"github.com/freaxnx01/bridge/internal/overview"
 	"github.com/freaxnx01/bridge/internal/remote"
 	"github.com/freaxnx01/bridge/internal/usage"
 	"github.com/freaxnx01/bridge/internal/web"
@@ -123,6 +122,29 @@ func requireSameOrigin(allowed originAllowlist, next http.Handler) http.Handler 
 	})
 }
 
+// requireAllowedOriginIfPresent is requireSameOrigin for guarded reads: a
+// browser sends no Origin on a same-origin GET, so a missing header passes, but
+// an Origin that is present must be on the allowlist.
+func requireAllowedOriginIfPresent(allowed originAllowlist, next http.Handler) http.Handler {
+	checked := requireSameOrigin(allowed, next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Origin") == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		checked.ServeHTTP(w, r)
+	})
+}
+
+// registerOverviewRoute mounts GET /api/overview behind the guard the other
+// data-returning routes use: token configured, bearer, allowed origin. The
+// overview resolves per-owner forge tokens, so it can carry issue titles and
+// URLs from private repos and must not be readable without the bearer.
+func registerOverviewRoute(mux *http.ServeMux, h http.Handler, token string, origins originAllowlist) {
+	mux.Handle("/api/overview", requireTokenConfigured(token,
+		requireBearer(token, requireAllowedOriginIfPresent(origins, h))))
+}
+
 func runServe(cmd *cobra.Command, _ []string) error {
 	hub := web.NewHub()
 	ctx, cancel := context.WithCancel(cmd.Context())
@@ -133,18 +155,15 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		hub.Broadcast(web.Event{Type: eventType, Data: data})
 	}
 
-	overviewH := &api.OverviewHandler{
-		Build: func(c context.Context) (overview.Snapshot, error) {
-			repos := overviewRepos()
-			return overview.Build(c, overview.Config{
-				Environment:  os.Getenv("BRIDGE_ENV"),
-				Repos:        repos,
-				IdeasLabDir:  ideasLabDir(),
-				FetchIssues:  func(c context.Context) ([]overview.Issue, error) { return fetchAllOpenIssues(c, repos) },
-				FetchRoadmap: roadmapFetcher(),
-			})
-		},
+	// Built once, up here: /api/overview and /api/tools/ share these Deps, so
+	// the overview resolves forge clients with the same caching resolver the
+	// tools use. See buildMCPDeps in mcp.go.
+	toolDeps, err := buildMCPDeps()
+	if err != nil {
+		return err
 	}
+
+	overviewH := &api.OverviewHandler{Build: toolDeps.BuildOverview}
 
 	reposH := &api.ReposHandler{
 		// reposWithMeta, not discoverAllRoots: discovery alone leaves Desc and Topics
@@ -176,7 +195,6 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	}
 
 	apiMux := http.NewServeMux()
-	apiMux.Handle("/api/overview", overviewH)
 	apiMux.Handle("/api/repos/", reposH)
 	apiMux.Handle("/api/repos", reposH)
 	apiToken := os.Getenv("BRIDGE_API_TOKEN")
@@ -184,10 +202,6 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	// /api/tools/ shares the same Deps construction as bridge mcp serve so the
 	// two transports cannot drift on PathAllowlist, ReadOnly, or the client
 	// resolver. See buildMCPDeps in mcp.go and internal/mcp/rest.go.
-	toolDeps, err := buildMCPDeps()
-	if err != nil {
-		return err
-	}
 	apiMux.Handle("/api/tools/", requireBearer(apiToken, imcp.RESTHandler(restDeps(toolDeps, serveAllowWrites))))
 	apiMux.Handle("/api/agents", agentsH)
 
@@ -199,6 +213,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	go collector.Run(ctx)
 	pipelineH := pipelineHandler(ctx, collector, reposWithMeta, clients)
 	origins := newOriginAllowlist(servePort, os.Getenv("BRIDGE_COCKPIT_ORIGINS"))
+	registerOverviewRoute(apiMux, overviewH, apiToken, origins)
 	guarded := requireTokenConfigured(apiToken, requireBearer(apiToken, requireSameOrigin(origins, pipelineH)))
 	inboxH := &api.InboxHandler{
 		Inbox:  collector.Inbox,
@@ -369,8 +384,8 @@ func registerInboxRoutes(mux *http.ServeMux, h *api.InboxHandler, diffH *api.Dif
 	// actions use: token configured, bearer, same origin.
 	mux.Handle("/api/inbox/merge", requireTokenConfigured(token,
 		requireBearer(token, requireSameOrigin(origins, h.MergeHandler()))))
-	// The diff: the only read that serves source code, so it is the only
-	// token-guarded GET. No Origin check — a browser sends no Origin on a
+	// The diff: the only inbox read that serves source code, so it is the
+	// inbox's only token-guarded GET. No Origin check — a browser sends no Origin on a
 	// same-origin GET, and a bearer header is never attached cross-site, so
 	// the read is not CSRF-able.
 	mux.Handle("/api/inbox/diff", requireTokenConfigured(token, requireBearer(token, diffH)))

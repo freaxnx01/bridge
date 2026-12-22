@@ -12,6 +12,7 @@ import (
 	"github.com/freaxnx01/bridge/internal/agents"
 	"github.com/freaxnx01/bridge/internal/core"
 	"github.com/freaxnx01/bridge/internal/forge"
+	imcp "github.com/freaxnx01/bridge/internal/mcp"
 	"github.com/freaxnx01/bridge/internal/nav"
 	"github.com/freaxnx01/bridge/internal/overview"
 	"github.com/freaxnx01/bridge/internal/remote"
@@ -71,18 +72,11 @@ var navCmd = &cobra.Command{
 			},
 			IssueCacheDir: filepath.Join(cacheRoot(), "issues"),
 			Environment:   os.Getenv("BRIDGE_ENV"),
-			BuildOverview: func(ctx context.Context) (overview.Snapshot, error) {
-				repos := overviewRepos()
-				return overview.Build(ctx, overview.Config{
-					Environment: os.Getenv("BRIDGE_ENV"),
-					Repos:       repos,
-					IdeasLabDir: ideasLabDir(),
-					FetchIssues: func(ctx context.Context) ([]overview.Issue, error) {
-						return fetchAllOpenIssues(ctx, repos)
-					},
-					FetchRoadmap: roadmapFetcher(),
-				})
-			},
+			// nav resolves from the process env alone: it runs in the user's shell,
+			// where the repo's direnv scope is already exported, so the per-owner
+			// direnv lookups bridge serve / bridge mcp serve chain in front (see
+			// overviewClientResolver) would only add a subprocess per owner.
+			BuildOverview: overviewBuilder(envForges(), envResolver),
 		}
 		return nav.Run(cfg)
 	},
@@ -119,20 +113,109 @@ func ideasLabDir() string {
 	return os.Getenv("BRIDGE_IDEAS_LAB")
 }
 
-// fetchAllOpenIssues pulls open issues for every repo via the per-forge client,
-// adapting forge.Issue to overview.Issue. A repo whose client/listing fails is
-// skipped (best-effort, like the rest of nav's forge reads).
-func fetchAllOpenIssues(ctx context.Context, repos []core.Repo) ([]overview.Issue, error) {
-	var out []overview.Issue
+// envForges returns the forges clientFor can serve; it mirrors the switch in
+// issues.go. A fresh map per call, so no caller can mutate a shared table.
+func envForges() map[string]bool {
+	return map[string]bool{"github": true, "gitlab": true, "forgejo": true}
+}
+
+// envResolver resolves a client from the process environment (GH_TOKEN,
+// GITLAB_TOKEN, FORGEJO_TOKEN and their BRIDGE_*_API bases). It returns a nil
+// interface (not a typed nil) when no client is configured, so callers' nil
+// checks hold.
+func envResolver(forgeName, _ string) imcp.ForgeReader {
+	c := clientFor(forgeName)
+	if c == nil {
+		return nil
+	}
+	return c
+}
+
+// overviewClientResolver chains primary (the MCP tools' per-owner direnv
+// resolver) in front of envResolver: direnv wins wherever it has a target —
+// that is the #324 fix, since a bridge-mcp/bridge serve unit has no forge
+// tokens in its own environment — and the process env still covers what direnv
+// does not, namely GitLab repos and deployments configured purely through
+// environment variables.
+func overviewClientResolver(primary func(forgeName, owner string) imcp.ForgeReader) func(forgeName, owner string) imcp.ForgeReader {
+	return func(forgeName, owner string) imcp.ForgeReader {
+		if c := primary(forgeName, owner); c != nil {
+			return c
+		}
+		return envResolver(forgeName, owner)
+	}
+}
+
+// issueFetchTally records why repos are missing from an issue fetch. A repo
+// the resolver has no client for is a *configuration* gap (skipped), a repo
+// whose listing errored is a failure. Neither aborts the overview: both are
+// reported through partialErr, so the forge-free tiers always survive.
+type issueFetchTally struct {
+	listed       int    // repos a client listed successfully
+	failed       int    // listings that returned an error
+	unconfigured int    // repos on a served forge with no client configured
+	firstMissing string // first repo missing from the result, either cause
+}
+
+// skip records a repo the resolver has no client for.
+func (t *issueFetchTally) skip(r core.Repo) {
+	t.unconfigured++
+	t.noteMissing(repoReason(r, "no client configured"))
+}
+
+// fail records a repo whose listing returned err.
+func (t *issueFetchTally) fail(r core.Repo, err error) {
+	t.failed++
+	t.noteMissing(repoReason(r, err.Error()))
+}
+
+func (t *issueFetchTally) noteMissing(reason string) {
+	if t.firstMissing == "" {
+		t.firstMissing = reason
+	}
+}
+
+// partialErr reports the repos missing from the result, or nil when none are.
+// When every repo is missing, Failed equals Attempted: the issue tier is empty
+// for a reason worth surfacing, but the Inbox and Roadmap tiers still render.
+func (t issueFetchTally) partialErr() *overview.PartialIssuesError {
+	missing := t.failed + t.unconfigured
+	if missing == 0 {
+		return nil
+	}
+	return &overview.PartialIssuesError{Attempted: t.listed + missing, Failed: missing, First: t.firstMissing}
+}
+
+func repoReason(r core.Repo, reason string) string {
+	return r.Forge + "/" + r.Owner + "/" + r.Name + ": " + reason
+}
+
+// fetchAllOpenIssues pulls open issues for every repo whose forge the resolver
+// serves, adapting forge.Issue to overview.Issue. Repos on other forges are
+// skipped silently. Repos the resolver has no client for, and repos whose
+// listing fails, are reported with an *overview.PartialIssuesError alongside
+// the issues that did load, so overview.Build degrades — even when every
+// listing failed, in which case Failed equals Attempted.
+func fetchAllOpenIssues(ctx context.Context, repos []core.Repo, forges map[string]bool, resolve func(forgeName, owner string) imcp.ForgeReader) ([]overview.Issue, error) {
+	var (
+		out   []overview.Issue
+		tally issueFetchTally
+	)
 	for _, r := range repos {
-		c := clientFor(r.Forge)
+		if !forges[r.Forge] {
+			continue
+		}
+		c := resolve(r.Forge, r.Owner)
 		if c == nil {
+			tally.skip(r)
 			continue
 		}
 		issues, err := c.ListOpenIssues(ctx, r.Owner, r.Name)
 		if err != nil {
+			tally.fail(r, err)
 			continue
 		}
+		tally.listed++
 		for _, is := range issues {
 			out = append(out, overview.Issue{
 				Repo:    r.Owner + "/" + r.Name,
@@ -143,7 +226,29 @@ func fetchAllOpenIssues(ctx context.Context, repos []core.Repo) ([]overview.Issu
 			})
 		}
 	}
+
+	if partial := tally.partialErr(); partial != nil {
+		return out, partial
+	}
 	return out, nil
+}
+
+// overviewBuilder returns the BuildOverview callback: it discovers the repos
+// and aggregates them into one Snapshot, resolving forge clients with resolve
+// for the forges it serves.
+func overviewBuilder(forges map[string]bool, resolve func(forgeName, owner string) imcp.ForgeReader) func(context.Context) (overview.Snapshot, error) {
+	return func(ctx context.Context) (overview.Snapshot, error) {
+		repos := overviewRepos()
+		return overview.Build(ctx, overview.Config{
+			Environment: os.Getenv("BRIDGE_ENV"),
+			Repos:       repos,
+			IdeasLabDir: ideasLabDir(),
+			FetchIssues: func(c context.Context) ([]overview.Issue, error) {
+				return fetchAllOpenIssues(c, repos, forges, resolve)
+			},
+			FetchRoadmap: roadmapFetcher(),
+		})
+	}
 }
 
 // roadmapFetcher returns a FetchRoadmap callback for the board named by

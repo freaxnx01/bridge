@@ -99,6 +99,9 @@ func (m Model) viewOverview() string {
 
 	var rb strings.Builder
 	rb.WriteString(stAccent.Render("What matters now") + "\n")
+	if m.overview.IssuesErr != "" {
+		rb.WriteString(issuesUnavailableNotice(m.overview, w) + "\n")
+	}
 	if len(m.overview.Ranked) == 0 {
 		rb.WriteString(stMuted.Render("  (nothing ranked yet)") + "\n")
 	}
@@ -127,6 +130,18 @@ func (m Model) viewOverview() string {
 	sections = append(sections, panel(w, "Inbox", strings.TrimRight(ib.String(), "\n")))
 	sections = append(sections, m.hintLine("↑↓ move · tab pane · ⏎ show link/path · esc back · q quit"))
 	return strings.Join(sections, "\n")
+}
+
+// issuesUnavailableNotice renders the partial-fetch warning above the ranked
+// tier: some repos' open issues could not be listed (no token for that target,
+// or the listing failed), so the list below is short by that many repos' worth.
+func issuesUnavailableNotice(snap overview.Snapshot, w int) string {
+	noun := "repos"
+	if snap.IssuesSkipped == 1 {
+		noun = "repo"
+	}
+	label := fmt.Sprintf("⚠ %d %s unavailable", snap.IssuesSkipped, noun)
+	return stWarn.Render(label) + " " + stMuted.Render(trunc(snap.IssuesErr, w-24))
 }
 
 const roadmapGroupCap = 6 // max items listed per Status group before "↓ N more"

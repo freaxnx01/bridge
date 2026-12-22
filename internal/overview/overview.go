@@ -7,6 +7,7 @@ package overview
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -116,19 +117,46 @@ type Snapshot struct {
 	// RoadmapErr holds a roadmap-fetch error message when the roadmap tier could
 	// not load; the other tiers still render.
 	RoadmapErr string
+	// IssuesErr holds a summary of the per-repo issue-fetch failures when some
+	// repos could not be listed; the issues that did load are still ranked.
+	IssuesErr string
+	// IssuesSkipped counts the repos whose open issues could not be listed.
+	IssuesSkipped int
+}
+
+// PartialIssuesError reports that some repos' open issues are missing from a
+// fetch — the forge target had no client configured, or its listing failed. A
+// FetchIssues callback returns it alongside the issues that did load, and
+// Build degrades instead of aborting.
+type PartialIssuesError struct {
+	Attempted int    // repos the fetch considered
+	Failed    int    // repos whose issues are missing; never more than Attempted
+	First     string // first missing repo, as "<forge>/<owner>/<name>: <reason>"
+}
+
+// Error summarises the counts and the first missing repo.
+func (e *PartialIssuesError) Error() string {
+	return fmt.Sprintf("%d of %d repos could not be listed; first: %s", e.Failed, e.Attempted, e.First)
 }
 
 // Build aggregates the environment's structured issues (ranked by W3 Score
 // desc, Value==0 -> NeedsWeighting), raw file captures (Inbox), and roadmap
 // board items grouped by Status (Snapshot.Roadmap, not scored) into one
-// Snapshot. Forge errors abort; missing files are skipped.
+// Snapshot. A *PartialIssuesError from FetchIssues degrades — the issues that
+// loaded are ranked and the failure is recorded in IssuesErr/IssuesSkipped;
+// any other forge error aborts. Missing files are skipped.
 func Build(ctx context.Context, cfg Config) (Snapshot, error) {
 	now := cfg.now()
 	var snap Snapshot
 
 	if cfg.FetchIssues != nil {
 		issues, err := cfg.FetchIssues(ctx)
-		if err != nil {
+		var partial *PartialIssuesError
+		switch {
+		case errors.As(err, &partial):
+			snap.IssuesErr = partial.Error()
+			snap.IssuesSkipped = partial.Failed
+		case err != nil:
 			return snap, fmt.Errorf("fetch issues: %w", err)
 		}
 		for _, is := range issues {

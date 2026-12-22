@@ -175,6 +175,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- `GET /api/overview` now requires the bearer token (`BRIDGE_API_TOKEN`, `503` when unset) and rejects a foreign `Origin`. Since it resolves per-owner direnv tokens, it can list issue titles and URLs from private repos, and it was the only data route mounted without a guard. Callers other than the cockpit page must now send `Authorization: Bearer <token>` (#324).
 - The pipeline write endpoints (`refresh`, `enrich`, `dispatch`) require an Origin from an explicit allowlist (`localhost`/`127.0.0.1` on the serve port plus `BRIDGE_COCKPIT_ORIGINS`) as well as the bearer token, defending against DNS rebinding and CSRF. They fail closed with `503` when `BRIDGE_API_TOKEN` is unset.
 - `forge.ListRepos` (GitHub, Forgejo, GitLab) now **returns archived repos with `Archived: true`** instead of silently dropping them, so callers decide. The `list_repos` MCP tool, `bridge list -r` (text and `--json`), the `bridge open -r` clone picker and nav's clone-on-select rows filter them explicitly, so all four behave exactly as before. (#292)
 
@@ -212,6 +213,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fails a clone that succeeded. Both writers — the clone-time update and the
   full refresh — now hold the cache's write lock while they rewrite it, so a
   clone that lands during a refresh is no longer silently dropped. (#281)
+- `cross_forge_status` / `GET /api/overview`: issues now load with the per-owner
+  direnv tokens the MCP tools use (they were always empty under `bridge-mcp`),
+  falling back to the process environment (`GH_TOKEN` / `GITLAB_TOKEN` /
+  `FORGEJO_TOKEN`) where direnv has no scope, so GitLab repos and
+  env-configured deployments keep their issues. Repos with no token configured
+  and repos whose listing failed are reported in `IssuesErr` / `IssuesSkipped`
+  (and shown in nav's Overview) instead of vanishing from the ranked list. A
+  fetch where every listing failed degrades the same way — `IssuesSkipped`
+  equals the repo count — so the Inbox and Roadmap tiers still render instead
+  of the whole overview failing (#324).
 
 - `bridge dispatch`: the global and per-repo WIP caps count only open PRs
   opened by a trusted pipeline identity (`BRIDGE_PIPELINE_BOTS`). Hand-written

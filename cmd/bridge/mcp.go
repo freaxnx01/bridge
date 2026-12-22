@@ -25,7 +25,6 @@ import (
 	"github.com/freaxnx01/bridge/internal/forge"
 	imcp "github.com/freaxnx01/bridge/internal/mcp"
 	"github.com/freaxnx01/bridge/internal/oauth"
-	"github.com/freaxnx01/bridge/internal/overview"
 	"github.com/freaxnx01/bridge/internal/remote"
 )
 
@@ -275,13 +274,22 @@ func buildMCPDeps() (imcp.Deps, error) {
 		return imcp.Deps{}, fmt.Errorf("open audit log: %w", err)
 	}
 
+	// One caching resolver for both surfaces: wherever a per-owner direnv
+	// scope has a token, cross_forge_status lists issues with the same client
+	// list_issues uses. The overview sees a strict superset of the tools'
+	// forge set, though: it aggregates over envForges() (which adds gitlab) and
+	// wraps the resolver in overviewClientResolver, whose process-env fallback
+	// covers what direnv scopes don't — without it, GitLab repos and
+	// env-configured servers would silently drop out of the overview.
+	resolver := newCachingClientResolver(clientForMCP(roots))
+
 	return imcp.Deps{
 		ReadOnly:         mcpReadOnly || os.Getenv("BRIDGE_MCP_READONLY") == "1",
 		AllowDestructive: mcpAllowDestructive || os.Getenv("BRIDGE_MCP_ALLOW_DESTRUCTIVE") == "1",
 		DefaultOwners:    parseOwners(os.Getenv("BRIDGE_MCP_OWNERS")),
 		PathAllowlist:    parsePathAllowlist(firstNonEmpty(os.Getenv("BRIDGE_MCP_PUT_FILE_ALLOWLIST"), mcpPutFileAllowlist)),
-		ClientFor:        newCachingClientResolver(clientForMCP(roots)),
-		BuildOverview:    buildOverviewSnapshot,
+		ClientFor:        resolver,
+		BuildOverview:    overviewBuilder(envForges(), overviewClientResolver(resolver)),
 		Audit:            auditLogger,
 	}, nil
 }
@@ -448,16 +456,4 @@ func newCachingClientResolver(resolve func(forgeName, owner string) forge.Client
 		mu.Unlock()
 		return reader
 	}
-}
-
-// buildOverviewSnapshot mirrors serve.go's overview handler wiring.
-func buildOverviewSnapshot(ctx context.Context) (overview.Snapshot, error) {
-	repos := overviewRepos()
-	return overview.Build(ctx, overview.Config{
-		Environment:  os.Getenv("BRIDGE_ENV"),
-		Repos:        repos,
-		IdeasLabDir:  ideasLabDir(),
-		FetchIssues:  func(c context.Context) ([]overview.Issue, error) { return fetchAllOpenIssues(c, repos) },
-		FetchRoadmap: roadmapFetcher(),
-	})
 }

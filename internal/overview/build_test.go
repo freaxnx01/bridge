@@ -129,3 +129,44 @@ func TestBuild_Roadmap_StatusOrderedNoScoring(t *testing.T) {
 		t.Errorf("roadmap leaked into ranked/needs-weighting: %+v %+v", snap.Ranked, snap.NeedsWeighting)
 	}
 }
+
+func TestBuild_PartialIssuesError_KeepsIssuesAndRecordsFailure(t *testing.T) {
+	now := time.Now()
+	cfg := Config{
+		Now: func() time.Time { return now },
+		FetchIssues: func(_ context.Context) ([]Issue, error) {
+			return []Issue{{Repo: "o/a", Title: "kept", Labels: []string{"bug"}, Updated: now}},
+				&PartialIssuesError{Attempted: 3, Failed: 2, First: "github/o/b: no client configured"}
+		},
+	}
+	snap, err := Build(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if len(snap.NeedsWeighting) != 1 || snap.NeedsWeighting[0].Title != "kept" {
+		t.Errorf("needs-weighting = %+v, want [kept]", snap.NeedsWeighting)
+	}
+	if snap.IssuesSkipped != 2 {
+		t.Errorf("IssuesSkipped = %d, want 2", snap.IssuesSkipped)
+	}
+	want := "2 of 3 repos could not be listed; first: github/o/b: no client configured"
+	if snap.IssuesErr != want {
+		t.Errorf("IssuesErr = %q, want %q", snap.IssuesErr, want)
+	}
+}
+
+func TestBuild_FetchIssuesPlainError_Aborts(t *testing.T) {
+	sentinel := errors.New("all 2 repos failed to list issues")
+	cfg := Config{FetchIssues: func(_ context.Context) ([]Issue, error) { return nil, sentinel }}
+	if _, err := Build(context.Background(), cfg); !errors.Is(err, sentinel) {
+		t.Fatalf("Build err = %v, want wrapping %v", err, sentinel)
+	}
+}
+
+func TestBuild_NoFetchFailure_LeavesIssuesErrEmpty(t *testing.T) {
+	cfg := Config{FetchIssues: func(_ context.Context) ([]Issue, error) { return nil, nil }}
+	snap, err := Build(context.Background(), cfg)
+	if err != nil || snap.IssuesErr != "" || snap.IssuesSkipped != 0 {
+		t.Fatalf("snap=%+v err=%v, want no failure recorded", snap, err)
+	}
+}
