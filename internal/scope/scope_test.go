@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func writeFile(t *testing.T, path, content string) {
@@ -181,5 +183,77 @@ func TestReloader_Current_EditedFile_AppliesOnTheNextCall(t *testing.T) {
 
 	if s.Allows("github", "o", "x") {
 		t.Fatal("an edited file must apply on the next call")
+	}
+}
+
+func TestReloader_Current_OverlappingCallers_KeepNewestAsLastGood(t *testing.T) {
+	oldScope := Scope{Exclude: []string{"github:old/*"}}
+	newScope := Scope{Exclude: []string{"github:new/*"}}
+	aInLoad, releaseA := make(chan struct{}), make(chan struct{})
+	calls := 0
+	var callsMu sync.Mutex
+	r := &Reloader{Path: "unused", Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	r.load = func(string) (Scope, error) {
+		callsMu.Lock()
+		calls++
+		n := calls
+		callsMu.Unlock()
+		switch n {
+		case 1: // A read the file before the edit, then stalls.
+			close(aInLoad)
+			select {
+			case <-releaseA:
+			case <-time.After(200 * time.Millisecond):
+			}
+			return oldScope, nil
+		case 2: // B reads the edited file.
+			return newScope, nil
+		default: // The file breaks: the last good scope must be B's.
+			return Scope{}, errors.New("broken")
+		}
+	}
+
+	aDone := make(chan struct{})
+	go func() { defer close(aDone); _, _ = r.Current() }()
+	<-aInLoad
+	bDone := make(chan struct{})
+	go func() { defer close(bDone); _, _ = r.Current() }()
+	select {
+	case <-bDone: // B overtook A: only possible while Load runs unlocked.
+		close(releaseA)
+	case <-aDone:
+	}
+	<-aDone
+	<-bDone
+
+	s, _ := r.Current()
+	if s.Allows("github", "new", "x") {
+		t.Fatalf("last good = %+v, want the newer read %+v", s, newScope)
+	}
+}
+
+func TestReloader_Current_ConcurrentCallers_WarnOnce(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "repos.json")
+	writeFile(t, p, `{`)
+	var logBuf bytes.Buffer
+	r := &Reloader{Path: p, Log: slog.New(slog.NewTextHandler(&logBuf, nil))}
+
+	// The start gate lines the callers up so they overlap; run under -race,
+	// it also checks the reloader's state is only touched under its lock.
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 64 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, _ = r.Current()
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	if n := strings.Count(logBuf.String(), "level=WARN"); n != 1 {
+		t.Fatalf("want 1 warning across concurrent callers, got %d", n)
 	}
 }

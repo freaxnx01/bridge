@@ -132,16 +132,19 @@ type Reloader struct {
 	mu      sync.Mutex
 	last    Scope
 	lastErr string
+	load    func(string) (Scope, error) // nil means Load; tests stub it
 }
 
 // Current returns the scope in force plus the read error, if any. It warns
 // only when the error text changes, so a broken file read once a minute does
-// not flood the journal.
+// not flood the journal. The lock covers the read too: callers overlapping
+// (collector tick and an API request) are serialized, so a slower read of the
+// file before an edit cannot commit over a newer one as the last good scope.
+// The file is tiny, so the wait is too.
 func (r *Reloader) Current() (Scope, error) {
-	s, err := Load(r.Path)
-
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	s, err := r.loader()(r.Path)
 	if err != nil {
 		if msg := err.Error(); msg != r.lastErr {
 			r.lastErr = msg
@@ -155,6 +158,13 @@ func (r *Reloader) Current() (Scope, error) {
 	}
 	r.last = s
 	return s, nil
+}
+
+func (r *Reloader) loader() func(string) (Scope, error) {
+	if r.load != nil {
+		return r.load
+	}
+	return Load
 }
 
 func (r *Reloader) log() *slog.Logger {
