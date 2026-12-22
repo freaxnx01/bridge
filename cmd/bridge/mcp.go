@@ -274,11 +274,12 @@ func buildMCPDeps() (imcp.Deps, error) {
 		return imcp.Deps{}, fmt.Errorf("open audit log: %w", err)
 	}
 
-	// One resolver for both surfaces: the overview resolves clients with the
-	// same per-owner direnv tokens the tools do, so cross_forge_status cannot
-	// see a different forge set than list_issues. It aggregates over envForges
-	// through overviewClientResolver, whose process-env fallback covers the
-	// forges and deployments direnv scopes don't — without it, GitLab repos and
+	// One caching resolver for both surfaces: wherever a per-owner direnv
+	// scope has a token, cross_forge_status lists issues with the same client
+	// list_issues uses. The overview sees a strict superset of the tools'
+	// forge set, though: it aggregates over envForges() (which adds gitlab) and
+	// wraps the resolver in overviewClientResolver, whose process-env fallback
+	// covers what direnv scopes don't — without it, GitLab repos and
 	// env-configured servers would silently drop out of the overview.
 	resolver := newCachingClientResolver(clientForMCP(roots))
 
