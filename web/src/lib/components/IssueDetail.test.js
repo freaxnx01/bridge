@@ -5,6 +5,7 @@ vi.mock('../stores/sse.js', () => ({
   sseEvent: { subscribe: (fn) => { fn(null); return () => {} } },
 }))
 
+import { setToken } from '../token.js'
 import IssueDetail from './IssueDetail.svelte'
 
 const run = (over = {}) => ({
@@ -148,5 +149,27 @@ describe('IssueDetail', () => {
     render(IssueDetail, { repo: 'freaxnx01/bridge', number: 412, onclose: () => {} })
     expect(await screen.findByText('Could not load issue.')).toBeTruthy()
     expect(screen.queryByText('Not in the inbox.')).toBeNull()
+  })
+})
+
+// The detail read needs the bearer too (#518): the panel is open on a 401
+// when the token arrives, so it must retry rather than stay on its error.
+describe('IssueDetail, token saved', () => {
+  beforeEach(() => localStorage.clear())
+  afterEach(() => {
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  })
+
+  it('reloads when a token is saved', async () => {
+    stubStatus(401, 'Unauthorized')
+    render(IssueDetail, { repo: 'freaxnx01/bridge', number: 412, onclose: () => {} })
+    await screen.findByText('Could not load issue.')
+
+    stubDetail(detail([run({ attempt: 1 })]))
+    setToken('tok')
+
+    await waitFor(() => expect(document.querySelectorAll('.run')).toHaveLength(1))
+    expect(screen.queryByText('Could not load issue.')).toBeNull()
   })
 })

@@ -58,7 +58,10 @@ async function go(hash) {
 describe('App', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    inbox.set(null)
+    // A loaded, empty payload: the Inbox shows "Nothing needs you." only once
+    // it has read one, and these routing tests use that line as the marker
+    // that the Inbox view is on screen.
+    inbox.set({ cards: [], waiting: [], parked: [] })
     clearFilter()
     window.location.hash = ''
   })

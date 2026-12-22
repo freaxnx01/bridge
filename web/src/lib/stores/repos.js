@@ -1,5 +1,6 @@
 import { writable } from 'svelte/store'
-import { get as apiGet } from '../api.js'
+import { authedRead } from '../auth.js'
+import { onTokenSaved } from '../token.js'
 import { sseEvent } from './sse.js'
 
 // REPOS_MAX_AGE_MS is how long a loaded repo list is taken as current. Unlike
@@ -15,7 +16,7 @@ let lastLoaded = 0
 
 export async function loadRepos() {
   try {
-    const discovered = await apiGet('/api/repos')
+    const discovered = await authedRead('/api/repos')
     repos.set((discovered ?? []).map(({ forge, owner, name }) => ({ forge, owner, name })))
     lastLoaded = Date.now()
   } catch {
@@ -29,3 +30,7 @@ sseEvent.subscribe((ev) => {
   if (ev?.type !== 'pipeline-updated') return
   if (Date.now() - lastLoaded > REPOS_MAX_AGE_MS) loadRepos()
 })
+
+// Unconditionally, unlike the board event: a read refused for want of a token
+// left lastLoaded untouched, so the filter bar has no chips at all.
+onTokenSaved(loadRepos)

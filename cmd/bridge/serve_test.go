@@ -66,8 +66,9 @@ func TestRequireBearer_CorrectToken_PassesThrough(t *testing.T) {
 	}
 }
 
-// toolsMux mirrors the /api/tools/ wiring in runServe so the bearer guard
-// is exercised by tests without spinning up the whole HTTP server.
+// toolsMux is the bearer half of the /api/tools/ guard on its own, so these
+// two tests stay about the token and not about the rest of the chain. The
+// route as runServe mounts it is driven by TestAPIRoutes_DataRoutesNeedTheToken.
 func toolsMux(token string) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/api/tools/", requireBearer(token, imcp.RESTHandler(imcp.Deps{})))
@@ -252,11 +253,11 @@ func TestClearRoutes_GuardedLikeEnrich(t *testing.T) {
 	}
 }
 
-// The inbox routes as runServe registers them: the merge write is the only
-// guarded route under the open /api/inbox/ prefix, so this drives the real
+// The inbox routes as runServe registers them: the merge write wears the
+// stricter same-origin guard, the reads the data guard. This drives the real
 // mux, not a hand-built chain — it proves both that the guard wraps the merge
 // handler and that the exact /api/inbox/merge pattern wins over the subtree.
-func TestInboxRoutes_MergeGuarded_ReadsOpen(t *testing.T) {
+func TestInboxRoutes_MergeAndReadsGuarded(t *testing.T) {
 	merged := false
 	h := &api.InboxHandler{
 		Inbox: func() cockpit.Inbox { return cockpit.Inbox{} },
@@ -298,13 +299,13 @@ func TestInboxRoutes_MergeGuarded_ReadsOpen(t *testing.T) {
 			}
 		})
 	}
-	t.Run("inbox read stays open", func(t *testing.T) {
+	t.Run("inbox read needs the bearer", func(t *testing.T) {
 		mux := http.NewServeMux()
 		registerInboxRoutes(mux, h, diffNoop(), "secret", testAllowlist())
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost:7777/api/inbox", nil))
-		if w.Code != http.StatusOK {
-			t.Fatalf("GET /api/inbox = %d, want 200 without a token", w.Code)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("GET /api/inbox = %d, want 401 without the bearer", w.Code)
 		}
 	})
 }
@@ -363,9 +364,9 @@ func TestInboxRoutes_DiffNeedsTheTokenButNoOrigin(t *testing.T) {
 	}
 }
 
-// The weekly usage view is mounted and deliberately open, like the
-// dispatcher's history: a GET with no bearer and no Origin must answer.
-func TestUsageRoutes_MountedAndOpen(t *testing.T) {
+// The weekly usage view is mounted and guarded like the dispatcher's history:
+// with the bearer it answers the weekly payload, without it nothing.
+func TestUsageRoutes_MountedAndGuarded(t *testing.T) {
 	served := false
 	h := &api.UsageHandler{
 		Host: "testhost",
@@ -379,17 +380,29 @@ func TestUsageRoutes_MountedAndOpen(t *testing.T) {
 		},
 	}
 	mux := http.NewServeMux()
-	registerUsageRoutes(mux, h)
+	registerUsageRoutes(mux, h, "secret", testAllowlist())
+	req := httptest.NewRequest(http.MethodGet, "http://localhost:7777/api/usage/weekly", nil)
+	req.Header.Set("Authorization", "Bearer secret")
 	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost:7777/api/usage/weekly", nil))
+	mux.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
-		t.Fatalf("GET /api/usage/weekly = %d, want 200 without a token (%s)", w.Code, w.Body)
+		t.Fatalf("GET /api/usage/weekly = %d, want 200 with the bearer (%s)", w.Code, w.Body)
 	}
 	if !served {
 		t.Fatal("the request did not reach the usage handler")
 	}
 	if !strings.Contains(w.Body.String(), `"thisHostOnly":true`) {
 		t.Errorf("body is not the weekly usage payload: %s", w.Body)
+	}
+
+	served = false
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost:7777/api/usage/weekly", nil))
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("GET /api/usage/weekly = %d, want 401 without the bearer (%s)", w.Code, w.Body)
+	}
+	if served {
+		t.Fatal("the unauthenticated request reached the usage handler")
 	}
 }
 
@@ -497,5 +510,149 @@ func TestRequireAllowedOriginIfPresent(t *testing.T) {
 				t.Fatalf("status = %d, want %d", w.Code, tc.want)
 			}
 		})
+	}
+}
+
+// fakeAPIRoutes is the set of raw handlers registerAPIRoutes mounts, each one
+// answering 200 so a test can tell "the guard let it through" from "the guard
+// stopped it".
+func fakeAPIRoutes() apiRoutes {
+	return apiRoutes{
+		Overview: okHandler(),
+		Repos:    okHandler(),
+		Capture:  okHandler(),
+		Tools:    okHandler(),
+		Agents:   okHandler(),
+		Dispatch: okHandler(),
+		Pipeline: okHandler(),
+		Inbox: &api.InboxHandler{
+			Inbox: func() cockpit.Inbox { return cockpit.Inbox{} },
+			Detail: func(context.Context, string, string, int) (cockpit.IssueDetail, error) {
+				return cockpit.IssueDetail{}, nil
+			},
+			Merge: func(context.Context, api.MergeRequest) (api.MergeResult, error) { return api.MergeResult{}, nil },
+		},
+		Diff:  diffNoop(),
+		Usage: usageNoop(),
+	}
+}
+
+// usageNoop is a UsageHandler whose sources answer empty.
+func usageNoop() *api.UsageHandler {
+	return &api.UsageHandler{
+		Host: "testhost",
+		Sources: api.UsageSources{
+			Entries: func(context.Context, time.Time) ([]usage.Entry, error) { return nil, nil },
+			Runs:    func() ([]usage.Run, error) { return nil, nil },
+			Config:  func() (dispatch.Config, error) { return dispatch.Config{}, nil },
+		},
+	}
+}
+
+// Every data route as runServe registers it, driven through the real
+// registration: without a configured token nothing is served (#518).
+func TestAPIRoutes_DataRoutesNeedTheToken(t *testing.T) {
+	routes := []struct{ method, path string }{
+		{http.MethodPost, "/api/tools/cross_forge_status"},
+		{http.MethodPost, "/api/tools/read_file"},
+		{http.MethodGet, "/api/overview"},
+		{http.MethodGet, "/api/repos"},
+		{http.MethodPost, "/api/repos"},
+		{http.MethodGet, "/api/repos/o/r"},
+		{http.MethodPost, "/api/capture/issue"},
+		{http.MethodPost, "/api/capture/idea"},
+		{http.MethodGet, "/api/agents"},
+		{http.MethodGet, "/api/pipeline"},
+		{http.MethodGet, "/api/inbox"},
+		{http.MethodGet, "/api/inbox/o/r/5"},
+		{http.MethodGet, "/api/dispatch/history"},
+		{http.MethodGet, "/api/dispatch/ticks/x"},
+		{http.MethodGet, "/api/usage/weekly"},
+	}
+	cases := []struct {
+		name, token, origin, auth string
+		want                      int // 0 means: the guard let it through
+	}{
+		{"no token configured", "", "", "", http.StatusServiceUnavailable},
+		{"no bearer", "secret", "", "", http.StatusUnauthorized},
+		{"wrong bearer", "secret", "", "Bearer nope", http.StatusUnauthorized},
+		{"foreign origin", "secret", "http://evil.example", "Bearer secret", http.StatusForbidden},
+		{"bearer", "secret", "", "Bearer secret", 0},
+		{"bearer, allowed origin", "secret", "http://localhost:7777", "Bearer secret", 0},
+	}
+	for _, rt := range routes {
+		for _, tc := range cases {
+			t.Run(rt.method+" "+rt.path+" "+tc.name, func(t *testing.T) {
+				mux := http.NewServeMux()
+				registerAPIRoutes(mux, fakeAPIRoutes(), tc.token, testAllowlist())
+				req := httptest.NewRequest(rt.method, "http://localhost:7777"+rt.path, strings.NewReader("{}"))
+				if tc.origin != "" {
+					req.Header.Set("Origin", tc.origin)
+				}
+				if tc.auth != "" {
+					req.Header.Set("Authorization", tc.auth)
+				}
+				w := httptest.NewRecorder()
+				mux.ServeHTTP(w, req)
+				if tc.want != 0 {
+					if w.Code != tc.want {
+						t.Fatalf("status = %d, want %d (%s)", w.Code, tc.want, w.Body)
+					}
+					return
+				}
+				switch w.Code {
+				case http.StatusUnauthorized, http.StatusForbidden, http.StatusServiceUnavailable:
+					t.Fatalf("status = %d, want the guard to let it through (%s)", w.Code, w.Body)
+				}
+			})
+		}
+	}
+}
+
+// #518: the tool route must refuse before any tool is looked up.
+func TestAPIRoutes_CrossForgeStatusWithoutToken_503(t *testing.T) {
+	r := fakeAPIRoutes()
+	r.Tools = imcp.RESTHandler(imcp.Deps{})
+	mux := http.NewServeMux()
+	registerAPIRoutes(mux, r, "", testAllowlist())
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/tools/cross_forge_status", strings.NewReader("{}")))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503 (%s)", w.Code, w.Body)
+	}
+}
+
+// The pipeline POSTs start paid sessions, so they keep the stricter guard an
+// Origin is required for — through the real registration.
+func TestAPIRoutes_PipelineActionsNeedTokenAndOrigin(t *testing.T) {
+	cases := []struct {
+		name, token, origin, auth string
+		want                      int
+	}{
+		{"no token configured", "", "http://localhost:7777", "Bearer secret", http.StatusServiceUnavailable},
+		{"no bearer", "secret", "http://localhost:7777", "", http.StatusUnauthorized},
+		{"no origin", "secret", "", "Bearer secret", http.StatusForbidden},
+		{"foreign origin", "secret", "http://evil.example", "Bearer secret", http.StatusForbidden},
+		{"allowed", "secret", "http://localhost:7777", "Bearer secret", http.StatusOK},
+	}
+	for _, action := range []string{"refresh", "enrich", "dispatch", "clear-lock", "clear-reenrich"} {
+		for _, tc := range cases {
+			t.Run(action+" "+tc.name, func(t *testing.T) {
+				mux := http.NewServeMux()
+				registerAPIRoutes(mux, fakeAPIRoutes(), tc.token, testAllowlist())
+				req := httptest.NewRequest(http.MethodPost, "http://localhost:7777/api/pipeline/"+action, nil)
+				if tc.origin != "" {
+					req.Header.Set("Origin", tc.origin)
+				}
+				if tc.auth != "" {
+					req.Header.Set("Authorization", tc.auth)
+				}
+				w := httptest.NewRecorder()
+				mux.ServeHTTP(w, req)
+				if w.Code != tc.want {
+					t.Fatalf("status = %d, want %d (%s)", w.Code, tc.want, w.Body)
+				}
+			})
+		}
 	}
 }

@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { loadUsage } from '../lib/stores/usage.js';
+  import { onTokenSaved } from '../lib/token.js';
 
   // Source order is fixed so a day's stacked bar keeps its colours when the
   // mix changes from day to day.
@@ -12,6 +13,9 @@
 
   onMount(() => {
     refresh();
+    // The weekly usage needs the bearer (#518): a saved token fills the page
+    // at once, since nothing else reloads it.
+    return onTokenSaved(refresh);
   });
 
   async function refresh() {

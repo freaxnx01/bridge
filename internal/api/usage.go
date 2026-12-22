@@ -42,8 +42,9 @@ type UsageSources struct {
 }
 
 // UsageHandler serves GET /api/usage/weekly: this host's subscription usage for
-// the current and previous weekly window. Read-only and open, like
-// /api/dispatch/history.
+// the current and previous weekly window. Read-only, and guarded like
+// /api/dispatch/history — the payload names this host's projects and
+// worktrees. See registerUsageRoutes.
 type UsageHandler struct {
 	Sources UsageSources
 	Host    string

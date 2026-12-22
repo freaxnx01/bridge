@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import GateStrip from '../lib/components/GateStrip.svelte';
   import { loadHistory, loadTick } from '../lib/stores/dispatchHistory.js';
+  import { onTokenSaved } from '../lib/token.js';
 
   const PERIODS = [1, 7, 30];
 
@@ -16,7 +17,12 @@
   // rather than dropped. Component state: a reveal is a glance, not a setting.
   let showAll = $state(false);
 
-  onMount(() => refresh());
+  onMount(() => {
+    refresh();
+    // The history needs the bearer (#518): a page opened without a token read
+    // nothing, so a saved one refreshes it instead of waiting for a click.
+    return onTokenSaved(refresh);
+  });
 
   async function refresh() {
     loadError = null;

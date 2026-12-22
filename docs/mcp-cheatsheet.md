@@ -260,8 +260,10 @@ don't speak MCP:
 | `POST` | `/api/tools/search_code` | same JSON as the MCP `search_code` tool |
 | `POST` | `/api/tools/put_file` | same JSON as the MCP `put_file` tool |
 
-Guarded by the same `BRIDGE_API_TOKEN` bearer that guards `/api/capture/`
-(reads included). `put_file` returns **403** when the server was built
+Guarded by the same `BRIDGE_API_TOKEN` bearer that guards every other data
+route of `bridge serve`: it is **mandatory**, and without `BRIDGE_API_TOKEN`
+set on the server `/api/tools/` answers `503` before any tool is looked up
+(#518). `put_file` returns **403** when the server was built
 with `ReadOnly: true` — the exact behaviour MCP achieves by not
 registering the tool. `put_file` without `confirm: true` returns the
 handler's draft as a `200`, not an error. `search_code` is GitHub-only:
@@ -283,5 +285,5 @@ bridge serve --allow-writes
 `BRIDGE_MCP_READONLY=1` always wins, whatever the flag says.
 
 The default is deliberate. `bridge serve` had no write surface before `/api/tools/`
-existed, and `requireBearer` disables auth entirely when `BRIDGE_API_TOKEN` is unset —
-so a writable default could mean an unauthenticated file-write endpoint on the WebUI port.
+existed, and read-only keeps the blast radius of a leaked token to reads — the
+route itself is unreachable without the token either way.

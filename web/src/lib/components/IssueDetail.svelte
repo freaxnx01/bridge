@@ -1,8 +1,10 @@
 <script>
+  import { onMount } from 'svelte';
   import { shortRef, prUrl } from '../inbox.js';
   import { ageSeconds, formatAge } from '../freshness.js';
   import { loadIssueDetail } from '../stores/inbox.js';
   import { now } from '../stores/now.js';
+  import { onTokenSaved } from '../token.js';
 
   let { repo, number, onclose } = $props();
 
@@ -10,6 +12,11 @@
   // null = fine, 'missing' = the issue is not an inbox candidate (the endpoint
   // answers 404), 'error' = anything else went wrong.
   let failure = $state(null);
+
+  // Bumped when a token is saved. The load below reads it, so a panel left
+  // on the 401 of a tokenless read retries as soon as the bearer exists.
+  let tokenSaved = $state(0);
+  onMount(() => onTokenSaved(() => (tokenSaved += 1)));
 
   const ref = $derived(shortRef({ repo, number }));
   const labels = $derived((detail?.issue?.labels ?? []).join(', '));
@@ -19,6 +26,7 @@
   // one now shown, and its failure must not stick to it either.
   $effect(() => {
     const wanted = { repo, number };
+    void tokenSaved;
     detail = null;
     failure = null;
     let current = true;
