@@ -38,7 +38,7 @@
 - Consumes: `requireTokenConfigured`, `requireBearer`, `requireAllowedOriginIfPresent`, `requireSameOrigin`, `originAllowlist`, test helpers `okHandler()`, `testAllowlist()`, `diffNoop()`.
 - Produces:
   - `func guardData(token string, origins originAllowlist, h http.Handler) http.Handler`
-  - `type apiRoutes struct { Overview, Repos, Capture, Tools, Agents, Dispatch, Pipeline, PipelineActions http.Handler; Inbox *api.InboxHandler; Diff *api.DiffHandler; Usage *api.UsageHandler }`
+  - `type apiRoutes struct { Overview, Repos, Capture, Tools, Agents, Dispatch, Pipeline http.Handler; Inbox *api.InboxHandler; Diff *api.DiffHandler; Usage *api.UsageHandler }`
   - `func registerAPIRoutes(mux *http.ServeMux, r apiRoutes, token string, origins originAllowlist)`
   - `func registerUsageRoutes(mux *http.ServeMux, h *api.UsageHandler, token string, origins originAllowlist)`
 
@@ -125,11 +125,48 @@ func TestAPIRoutes_CrossForgeStatusWithoutToken_503(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run** `go test ./cmd/bridge/ -run TestAPIRoutes_DataRoutesNeedTheToken`. Expected: build failure, `registerAPIRoutes` undefined.
+The pipeline POSTs start paid sessions and keep their stricter guard (an Origin is required), so they get their own table through the real registration:
+
+```go
+func TestAPIRoutes_PipelineActionsNeedTokenAndOrigin(t *testing.T) {
+	cases := []struct {
+		name, token, origin, auth string
+		want                      int
+	}{
+		{"no token configured", "", "http://localhost:7777", "Bearer secret", http.StatusServiceUnavailable},
+		{"no bearer", "secret", "http://localhost:7777", "", http.StatusUnauthorized},
+		{"no origin", "secret", "", "Bearer secret", http.StatusForbidden},
+		{"foreign origin", "secret", "http://evil.example", "Bearer secret", http.StatusForbidden},
+		{"allowed", "secret", "http://localhost:7777", "Bearer secret", http.StatusOK},
+	}
+	for _, action := range []string{"refresh", "enrich", "dispatch", "clear-lock", "clear-reenrich"} {
+		for _, tc := range cases {
+			t.Run(action+" "+tc.name, func(t *testing.T) {
+				mux := http.NewServeMux()
+				registerAPIRoutes(mux, fakeAPIRoutes(), tc.token, testAllowlist())
+				req := httptest.NewRequest(http.MethodPost, "http://localhost:7777/api/pipeline/"+action, nil)
+				if tc.origin != "" {
+					req.Header.Set("Origin", tc.origin)
+				}
+				if tc.auth != "" {
+					req.Header.Set("Authorization", tc.auth)
+				}
+				w := httptest.NewRecorder()
+				mux.ServeHTTP(w, req)
+				if w.Code != tc.want {
+					t.Fatalf("status = %d, want %d (%s)", w.Code, tc.want, w.Body)
+				}
+			})
+		}
+	}
+}
+```
+
+- [ ] **Step 2: Run** `go test ./cmd/bridge/ -run TestAPIRoutes`. Expected: build failure, `registerAPIRoutes` undefined.
 
 - [ ] **Step 3: Implement in `cmd/bridge/serve.go`.**
   - `guardData` returns the chain; `registerOverviewRoute` uses it.
-  - `registerAPIRoutes` mounts: `/api/repos` and `/api/repos/`, `/api/capture/`, `/api/tools/`, `/api/agents`, `/api/dispatch/`, `/api/pipeline` wrapped in `guardData`; the five `/api/pipeline/...` POST patterns with `PipelineActions` as passed in (`runServe` keeps building `guarded`); then calls `registerOverviewRoute`, `registerInboxRoutes`, `registerUsageRoutes`.
+  - `registerAPIRoutes` mounts: `/api/repos` and `/api/repos/`, `/api/capture/`, `/api/tools/`, `/api/agents`, `/api/dispatch/`, `/api/pipeline` wrapped in `guardData`; the five `/api/pipeline/...` POST patterns with the same raw `r.Pipeline` wrapped in `requireTokenConfigured` → `requireBearer` → `requireSameOrigin` (the `guarded` chain moves here from `runServe`); then calls `registerOverviewRoute`, `registerInboxRoutes`, `registerUsageRoutes`.
   - `registerInboxRoutes`: wrap `/api/inbox` and `/api/inbox/` in `guardData`; leave merge and diff as they are.
   - `registerUsageRoutes`: add `token, origins`, wrap in `guardData`.
   - `runServe`: build raw handlers, move `origins` above the call, call `registerAPIRoutes` once, remove every `apiMux.Handle` and the separate `register*` calls. `Tools` stays `imcp.RESTHandler(restDeps(toolDeps, serveAllowWrites))`.
@@ -196,7 +233,7 @@ describe('authedRead', () => {
 })
 ```
 
-Add to each of `inbox.test.js`, `pipeline.test.js` and `repos.test.js` one test named `reloads when a token is saved`: stub a successful fetch, call `setToken('tok')`, and `await vi.waitFor` that fetch was called with the store's path and `headers.Authorization === 'Bearer tok'`.
+Add to each of `inbox.test.js`, `pipeline.test.js` and `repos.test.js` one test named `reloads when a token is saved` (call `localStorage.clear()` before and after it, so no stored token breaks the `{ headers: {} }` assertions): stub a successful fetch, call `setToken('tok')`, and `await vi.waitFor` that fetch was called with the store's path and `headers.Authorization === 'Bearer tok'`.
 
 - [ ] **Step 2: Run** `cd web && npm test -- --run`. Expected: the new tests FAIL.
 
