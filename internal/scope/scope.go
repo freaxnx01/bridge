@@ -18,7 +18,7 @@ import (
 // ErrNoForgePrefix marks a pattern that names no forge, e.g. "freaxnx01/*".
 // The key a pattern is matched against always carries one, so such a pattern
 // could never match and is far likelier to be a typo than an intent.
-var ErrNoForgePrefix = errors.New("pattern must start with forge:")
+var ErrNoForgePrefix = errors.New(`pattern must start with a forge prefix, as in "github:owner/name"`)
 
 // Scope is the instance's repo scope. The zero value allows every repo.
 type Scope struct {
