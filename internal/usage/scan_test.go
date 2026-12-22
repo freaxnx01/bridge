@@ -125,3 +125,18 @@ func TestScannerScan_UnchangedFile_NotReparsed_AppendedFile_Reparsed(t *testing.
 		t.Fatalf("appended file not re-parsed: %d, %v", len(got), err)
 	}
 }
+
+func TestScannerScan_RowsWithoutIDs_AreEachCounted(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now().UTC()
+	r := row(now.Add(-time.Hour).Format(time.RFC3339), "claude-opus-4-7", 1, 2, 3, 4) + "\n"
+	writeTranscript(t, filepath.Join(root, "proj"), "a.jsonl", r+r, now)
+
+	turns, err := (&Scanner{Root: root}).Scan(context.Background(), now.Add(-5*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(turns) != 2 {
+		t.Errorf("rows with neither id cannot be matched and are kept: want 2 turns, got %d", len(turns))
+	}
+}

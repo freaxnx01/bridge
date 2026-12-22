@@ -962,3 +962,87 @@ func TestRunDispatchStatus_HostTranscripts_DoNotCountAgainstBudget(t *testing.T)
 		t.Errorf("only the dispatched run may count:\n%s", out)
 	}
 }
+
+// pinGuardedSchedule writes a dispatch.json whose single window covers the
+// whole day with the budget rung on, so the test does not depend on the hour.
+func pinGuardedSchedule(t *testing.T) {
+	t.Helper()
+	dir := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "bridge")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"schedule":{"windows":[{"from":"00:00","to":"00:00","budget_rung":true}]}}`
+	if err := os.WriteFile(filepath.Join(dir, "dispatch.json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The gating path (runTick -> measureWindowUSD -> dispatch.Evaluate) with the
+// rung armed: interactive spend far above the limit must not refuse a dispatch.
+func TestRunDispatch_BudgetRungArmed_HostTranscriptsDoNotExhaustBudget(t *testing.T) {
+	var labelCalls int
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/issues":
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`[
+				{"number":41,"title":"eligible issue","body":"a real description\n## Implementation Plan\n- step","html_url":"u41","labels":[{"name":"feat"}],"updated_at":"2026-07-01T00:00:00Z","created_at":"2026-06-01T00:00:00Z"}
+			]`))
+		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/milestones":
+			w.Write([]byte(`[]`))
+		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/pulls":
+			w.Write([]byte(`[]`))
+		case r.Method == "POST" && r.URL.Path == "/repos/freaxnx01/bridge/issues/41/labels":
+			labelCalls++
+			w.Write([]byte(`[{"name":"ai-implement"}]`))
+		case r.Method == "POST" && r.URL.Path == "/repos/freaxnx01/bridge/issues/41/comments":
+			w.WriteHeader(http.StatusCreated)
+			w.Write([]byte(`{"id":1,"body":"x","created_at":"2026-07-01T00:00:00Z"}`))
+		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/issues/41":
+			w.Write([]byte(`{"number":41,"title":"eligible issue","body":"b","labels":[{"name":"feat"}]}`))
+		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/issues/41/comments":
+			w.Write([]byte(`[]`))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	projects := t.TempDir()
+	root := writeFakeGithubRepo(t, "freaxnx01", "bridge")
+	t.Setenv("BRIDGE_REPOS_ROOT", root)
+	t.Setenv("BRIDGE_GITHUB_API", srv.URL)
+	t.Setenv("GH_TOKEN", "tok")
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("BRIDGE_CLAUDE_PROJECTS", projects)
+	setDispatchFlags(t, false, false)
+	pinGuardedSchedule(t)
+
+	// An interactive turn worth 750 USD: 10M opus output tokens.
+	line := `{"type":"assistant","timestamp":"` + time.Now().UTC().Add(-time.Minute).Format(time.RFC3339) +
+		`","message":{"model":"claude-opus-4-7","usage":{"input_tokens":0,"output_tokens":10000000,` +
+		`"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}` + "\n"
+	if err := os.MkdirAll(filepath.Join(projects, "proj"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projects, "proj", "a.jsonl"), []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := &cobra.Command{}
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+
+	if err := runDispatch(cmd, nil); err != nil {
+		t.Fatalf("runDispatch: %v", err)
+	}
+
+	if strings.Contains(out.String(), "budget-exhausted") {
+		t.Errorf("host transcripts must not exhaust the budget:\n%s", out.String())
+	}
+	if labelCalls != 1 {
+		t.Errorf("want #41 dispatched, got %d label calls:\n%s", labelCalls, out.String())
+	}
+}
