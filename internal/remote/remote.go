@@ -324,30 +324,54 @@ func GitHubToken(roots []string, owner string) (string, bool) {
 	return "", false
 }
 
-// ForgejoToken resolves the Forgejo token from the (owner-less) git-forgejo
-// .envrc scope across roots, mirroring how fetchTargetRepos resolves it
-// internally. Returns ok=false when no git-forgejo dir is found or the token
-// is empty.
-func ForgejoToken(roots []string) (string, bool) {
+// ForgejoEnv resolves dir's Forgejo token and API base as one pair, from one
+// direnv scope. `direnv exec` passes the process env through, so a base set
+// only on the service (bridge-mcp's EnvironmentFile) still arrives here, with
+// the .envrc winning when it exports one too. When the scope yields no token,
+// both values come from the process env instead — mixing a scoped token with a
+// base from anywhere else is how a self-hosted token reaches a foreign host
+// (#204), so the two are never resolved separately.
+func ForgejoEnv(dir string) (token, api string) {
+	env := envFromDirenv(dir, []string{"FORGEJO_TOKEN", "BRIDGE_FORGEJO_API"})
+	if env["FORGEJO_TOKEN"] == "" {
+		return os.Getenv("FORGEJO_TOKEN"), os.Getenv("BRIDGE_FORGEJO_API")
+	}
+	return env["FORGEJO_TOKEN"], env["BRIDGE_FORGEJO_API"]
+}
+
+// ForgejoCredentials resolves the Forgejo token and its API base from the
+// (owner-less) git-forgejo .envrc scope across roots, mirroring how
+// fetchTargetRepos resolves them internally. The first target with a token
+// decides, even when its scope has no base: borrowing another scope's base
+// would pair the token with a host it was not issued for. Returns ok=false when
+// no git-forgejo dir is found or the token is empty.
+func ForgejoCredentials(roots []string) (token, api string, ok bool) {
 	for _, root := range roots {
 		for _, t := range discoverRemoteTargets(root) {
 			if t.Forge != "forgejo" {
 				continue
 			}
-			tok := envFromDirenv(t.Dir, []string{"FORGEJO_TOKEN"})["FORGEJO_TOKEN"]
-			if tok != "" {
-				return tok, true
+			if tok, base := ForgejoEnv(t.Dir); tok != "" {
+				return tok, base, true
 			}
 		}
 	}
-	return "", false
+	return "", "", false
+}
+
+// ForgejoToken is ForgejoCredentials without the API base. Deprecated: it lets
+// a caller pair the token with a base from somewhere else (#204); use
+// ForgejoCredentials.
+func ForgejoToken(roots []string) (string, bool) {
+	tok, _, ok := ForgejoCredentials(roots)
+	return tok, ok
 }
 
 // apiBase resolves a BRIDGE_*_API base URL: the per-forge .envrc value (direnv
 // scope) wins, falling back to the process env. The API base lives next to the
 // token in each forge's .envrc, so reading os.Getenv alone misses it when
-// bridge runs outside that direnv scope (the client then defaults to the wrong
-// public host — e.g. codeberg.org for a self-hosted Forgejo).
+// bridge runs outside that direnv scope and the client then falls back to the
+// forge's public host.
 func apiBase(env map[string]string, name string) string {
 	if v := env[name]; v != "" {
 		return v
@@ -377,12 +401,11 @@ func fetchTargetRepos(ctx context.Context, t remoteTarget) ([]forge.RepoRef, err
 		c := forge.NewGitlabClient(tok, apiBase(env, "BRIDGE_GITLAB_API"))
 		return c.ListRepos(ctx, t.Owner)
 	case "forgejo":
-		env := envFromDirenv(t.Dir, []string{"FORGEJO_TOKEN", "BRIDGE_FORGEJO_API"})
-		tok := env["FORGEJO_TOKEN"]
+		tok, api := ForgejoEnv(t.Dir)
 		if tok == "" {
 			return nil, nil
 		}
-		c := forge.NewForgejoClient(tok, apiBase(env, "BRIDGE_FORGEJO_API"))
+		c := forge.NewForgejoClient(tok, api)
 		return c.ListRepos(ctx, t.Owner)
 	case "ado":
 		env := envFromDirenv(t.Dir, []string{"AZURE_DEVOPS_ORG_URL", "AZURE_DEVOPS_EXT_PAT", "ADO_PAT"})
