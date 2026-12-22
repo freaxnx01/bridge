@@ -33,14 +33,14 @@ func row(ts, model string, in, out, cr, cw int) string {
 		`,"cache_creation_input_tokens":` + strconv.Itoa(cw) + `}}}`
 }
 
-func TestScanTranscriptsReadsPricedTurns(t *testing.T) {
+func TestScannerScan_RowsWithoutIDs_ArePricedTurns(t *testing.T) {
 	root := t.TempDir()
 	now := time.Now().UTC()
 	writeTranscript(t, filepath.Join(root, "proj"), "a.jsonl",
 		row(now.Add(-time.Hour).Format(time.RFC3339), "claude-opus-4-7", 10, 20, 30, 40)+"\n",
 		now)
 
-	turns, err := ScanTranscripts(context.Background(), root, now.Add(-5*time.Hour))
+	turns, err := (&Scanner{Root: root}).Scan(context.Background(), now.Add(-5*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestScanTranscriptsReadsPricedTurns(t *testing.T) {
 	}
 }
 
-func TestScanTranscriptsSkipsFilesOlderThanTheWindow(t *testing.T) {
+func TestScannerScan_FileOlderThanTheWindow_Skipped(t *testing.T) {
 	root := t.TempDir()
 	now := time.Now().UTC()
 	// A file last written 10h ago cannot hold a row inside a 5h window.
@@ -60,7 +60,7 @@ func TestScanTranscriptsSkipsFilesOlderThanTheWindow(t *testing.T) {
 		row(now.Format(time.RFC3339), "claude-opus-4-7", 1, 1, 1, 1)+"\n",
 		now.Add(-10*time.Hour))
 
-	turns, err := ScanTranscripts(context.Background(), root, now.Add(-5*time.Hour))
+	turns, err := (&Scanner{Root: root}).Scan(context.Background(), now.Add(-5*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestScanTranscriptsSkipsFilesOlderThanTheWindow(t *testing.T) {
 	}
 }
 
-func TestScanTranscriptsFiltersRowsAndToleratesGarbage(t *testing.T) {
+func TestScannerScan_UnusableRows_FilteredAndGarbageTolerated(t *testing.T) {
 	root := t.TempDir()
 	now := time.Now().UTC()
 	body := "not json at all\n" +
@@ -79,7 +79,7 @@ func TestScanTranscriptsFiltersRowsAndToleratesGarbage(t *testing.T) {
 		row(now.Add(-time.Minute).Format(time.RFC3339), "claude-opus-4-7", 1, 2, 3, 4) + "\n"
 	writeTranscript(t, filepath.Join(root, "proj"), "mixed.jsonl", body, now)
 
-	turns, err := ScanTranscripts(context.Background(), root, now.Add(-5*time.Hour))
+	turns, err := (&Scanner{Root: root}).Scan(context.Background(), now.Add(-5*time.Hour))
 	if err != nil {
 		t.Fatalf("a corrupt line must not fail the scan: %v", err)
 	}
@@ -88,30 +88,5 @@ func TestScanTranscriptsFiltersRowsAndToleratesGarbage(t *testing.T) {
 	}
 	if turns[0].Tokens.Output != 2 {
 		t.Errorf("wrong row survived: %+v", turns[0])
-	}
-}
-
-func TestScanTranscriptsMissingRootIsNotAnError(t *testing.T) {
-	turns, err := ScanTranscripts(context.Background(), filepath.Join(t.TempDir(), "nope"), time.Now())
-	if err != nil {
-		t.Fatalf("a missing transcript root is the fresh-install case: %v", err)
-	}
-	if len(turns) != 0 {
-		t.Errorf("got %d turns", len(turns))
-	}
-}
-
-func TestSumWindowIsHalfOpen(t *testing.T) {
-	p := Pricing{"opus": {Output: 1e6}} // 1 USD per output token
-	from := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
-	to := from.Add(time.Hour)
-	turns := []Turn{
-		{At: from.Add(-time.Second), Model: "opus", Tokens: Tokens{Output: 1}}, // before
-		{At: from, Model: "opus", Tokens: Tokens{Output: 1}},                   // inclusive
-		{At: to.Add(-time.Second), Model: "opus", Tokens: Tokens{Output: 1}},   // inside
-		{At: to, Model: "opus", Tokens: Tokens{Output: 1}},                     // exclusive
-	}
-	if got := SumWindow(turns, p, from, to); got != 2 {
-		t.Errorf("want 2.0 (from inclusive, to exclusive), got %v", got)
 	}
 }

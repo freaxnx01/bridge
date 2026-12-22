@@ -2,7 +2,7 @@
 // window. It has two sources: Claude Code's local transcripts (interactive
 // work) and a ledger of pipeline runs bridge dispatched itself.
 //
-// Everything here except ScanTranscripts, LoadLedger and WriteLedger is a pure
+// Everything here except Scanner, LoadLedger and WriteLedger is a pure
 // function over plain structs — no network, no clock, no filesystem — which is
 // what makes the arithmetic table-testable.
 package usage
