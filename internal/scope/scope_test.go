@@ -1,0 +1,181 @@
+package scope
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+func TestAllows_Table(t *testing.T) {
+	s := Scope{
+		Exclude: []string{"github:freaxnx01/*"},
+		Include: []string{"github:freaxnx01/bridge", "github:freaxnx01/ai-instructions"},
+	}
+	tests := []struct {
+		name               string
+		forge, owner, repo string
+		want               bool
+	}{
+		{"included beats excluded", "github", "freaxnx01", "bridge", true},
+		{"excluded by glob", "github", "freaxnx01", "StringKing", false},
+		{"other owner untouched", "github", "acme", "x", true},
+		{"forge prefix matters", "forgejo", "freaxnx01", "StringKing", true},
+		{"azure devops untouched", "azdo", "org", "proj", true},
+		{"case-insensitive", "github", "FreaxNX01", "Bridge", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := s.Allows(tt.forge, tt.owner, tt.repo); got != tt.want {
+				t.Fatalf("Allows(%s:%s/%s) = %v, want %v", tt.forge, tt.owner, tt.repo, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAllows_ZeroScope_AllowsAll(t *testing.T) {
+	if !(Scope{}).Allows("github", "freaxnx01", "x") {
+		t.Fatal("zero scope must allow everything")
+	}
+}
+
+func TestAllows_GlobDoesNotCrossSlash(t *testing.T) {
+	s := Scope{Exclude: []string{"github:*"}}
+	if !s.Allows("github", "freaxnx01", "bridge") {
+		t.Fatal("github:* must not match an owner/name key")
+	}
+}
+
+func TestParse_Errors(t *testing.T) {
+	for name, in := range map[string]string{
+		"bad json":        `{`,
+		"bad pattern":     `{"scope":{"exclude":["github:["]}}`,
+		"no forge prefix": `{"scope":{"exclude":["freaxnx01/*"]}}`,
+		"empty forge":     `{"scope":{"include":[":freaxnx01/*"]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Parse([]byte(in)); err == nil {
+				t.Fatal("want error")
+			}
+		})
+	}
+}
+
+func TestParse_NoForgePrefix_ReportsErrNoForgePrefix(t *testing.T) {
+	_, err := Parse([]byte(`{"scope":{"exclude":["freaxnx01/*"]}}`))
+	if !errors.Is(err, ErrNoForgePrefix) {
+		t.Fatalf("err = %v, want ErrNoForgePrefix", err)
+	}
+}
+
+func TestParse_NoScopeKey_AllowsAll(t *testing.T) {
+	s, err := Parse([]byte(`{"groups":{}}`))
+	if err != nil || s.Active() {
+		t.Fatalf("got %+v, %v; want inactive, nil", s, err)
+	}
+}
+
+func TestParse_LowerCasesPatterns(t *testing.T) {
+	s, err := Parse([]byte(`{"scope":{"exclude":["GitHub:FreaxNX01/*"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Exclude[0] != "github:freaxnx01/*" {
+		t.Fatalf("exclude = %q, want lower-cased", s.Exclude[0])
+	}
+}
+
+func TestLoad_MissingFile_NoScope(t *testing.T) {
+	s, err := Load(filepath.Join(t.TempDir(), "repos.json"))
+	if err != nil || s.Active() {
+		t.Fatalf("got %+v, %v", s, err)
+	}
+}
+
+func TestLoad_GoodFile_ReturnsScope(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "repos.json")
+	writeFile(t, p, `{"scope":{"exclude":["github:o/*"],"include":["github:o/keep"]}}`)
+	s, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.Active() || s.Allows("github", "o", "drop") || !s.Allows("github", "o", "keep") {
+		t.Fatalf("got %+v", s)
+	}
+}
+
+func TestReloader_Malformed_KeepsLastGoodAndWarnsOnce(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "repos.json")
+	var logBuf bytes.Buffer
+	r := &Reloader{Path: p, Log: slog.New(slog.NewTextHandler(&logBuf, nil))}
+	writeFile(t, p, `{"scope":{"exclude":["github:o/*"]}}`)
+	if _, err := r.Current(); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, p, `{`)
+	s1, err1 := r.Current()
+	s2, err2 := r.Current()
+	if err1 == nil || err2 == nil {
+		t.Fatal("malformed file must report an error")
+	}
+	if s1.Allows("github", "o", "x") || s2.Allows("github", "o", "x") {
+		t.Fatal("must keep the last good scope")
+	}
+	if n := strings.Count(logBuf.String(), "level=WARN"); n != 1 {
+		t.Fatalf("want 1 warning for an unchanged error, got %d", n)
+	}
+}
+
+func TestReloader_Recovers_LogsInfoAndUsesNewScope(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "repos.json")
+	var logBuf bytes.Buffer
+	r := &Reloader{Path: p, Log: slog.New(slog.NewTextHandler(&logBuf, nil))}
+	writeFile(t, p, `{`)
+	if _, err := r.Current(); err == nil {
+		t.Fatal("want an error for a malformed file")
+	}
+	writeFile(t, p, `{"scope":{"exclude":["github:o/*"]}}`)
+	s, err := r.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Allows("github", "o", "x") {
+		t.Fatal("the repaired scope must apply")
+	}
+	if !strings.Contains(logBuf.String(), "level=INFO") {
+		t.Fatalf("want an info line on recovery, got %q", logBuf.String())
+	}
+}
+
+func TestReloader_MalformedAtStart_FailsOpen(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "repos.json")
+	writeFile(t, p, `{`)
+	r := &Reloader{Path: p, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	s, err := r.Current()
+	if err == nil || s.Active() {
+		t.Fatalf("want inactive scope plus error, got %+v, %v", s, err)
+	}
+}
+
+func TestReloader_Allows_UsesCurrentFile(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "repos.json")
+	r := &Reloader{Path: p, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if !r.Allows("github", "o", "x") {
+		t.Fatal("a missing file must allow everything")
+	}
+	writeFile(t, p, `{"scope":{"exclude":["github:o/*"]}}`)
+	if r.Allows("github", "o", "x") {
+		t.Fatal("an edited file must apply on the next call")
+	}
+}
