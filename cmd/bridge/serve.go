@@ -56,9 +56,10 @@ func newServeCmd() *cobra.Command {
 // operator opts in with --allow-writes. An explicit read-only setting
 // (--read-only on mcp serve, or BRIDGE_MCP_READONLY=1) always wins.
 //
-// The default matters more than it looks: requireBearer disables auth entirely
-// when BRIDGE_API_TOKEN is unset, so a writable default would mean an
-// unauthenticated file-write endpoint on the WebUI port.
+// The route itself is guarded (see guardData): without BRIDGE_API_TOKEN it
+// answers 503, so there is no unauthenticated file-write endpoint on the WebUI
+// port either way. Read-only by default keeps the blast radius of a leaked
+// token to reads.
 func restDeps(base imcp.Deps, allowWrites bool) imcp.Deps {
 	if !allowWrites {
 		base.ReadOnly = true
@@ -137,13 +138,70 @@ func requireAllowedOriginIfPresent(allowed originAllowlist, next http.Handler) h
 	})
 }
 
-// registerOverviewRoute mounts GET /api/overview behind the guard the other
-// data-returning routes use: token configured, bearer, allowed origin. The
+// guardData is the guard every route that can return private-repo data wears:
+// the token must be configured at all (503 otherwise), the request must carry
+// it as a bearer (401 otherwise), and an Origin header — a browser sends none
+// on a same-origin GET — must be on the allowlist (403 otherwise).
+func guardData(token string, origins originAllowlist, h http.Handler) http.Handler {
+	return requireTokenConfigured(token, requireBearer(token, requireAllowedOriginIfPresent(origins, h)))
+}
+
+// registerOverviewRoute mounts GET /api/overview behind guardData. The
 // overview resolves per-owner forge tokens, so it can carry issue titles and
 // URLs from private repos and must not be readable without the bearer.
 func registerOverviewRoute(mux *http.ServeMux, h http.Handler, token string, origins originAllowlist) {
-	mux.Handle("/api/overview", requireTokenConfigured(token,
-		requireBearer(token, requireAllowedOriginIfPresent(origins, h))))
+	mux.Handle("/api/overview", guardData(token, origins, h))
+}
+
+// apiRoutes are the raw, unguarded handlers registerAPIRoutes mounts. They are
+// passed in rather than built there so a test can drive the real registration.
+type apiRoutes struct {
+	Overview http.Handler
+	Repos    http.Handler
+	Capture  http.Handler
+	Tools    http.Handler
+	Agents   http.Handler
+	Dispatch http.Handler
+	Pipeline http.Handler
+	Inbox    *api.InboxHandler
+	Diff     *api.DiffHandler
+	Usage    *api.UsageHandler
+}
+
+// registerAPIRoutes mounts the whole /api surface on mux. It is the single
+// place that decides which guard a route wears, so a route cannot reach the
+// mux unguarded by being registered somewhere else (#518): every route that
+// can return private-repo data goes through guardData, and the pipeline's
+// state-changing POSTs keep their stricter same-origin chain.
+func registerAPIRoutes(mux *http.ServeMux, r apiRoutes, token string, origins originAllowlist) {
+	mux.Handle("/api/repos", guardData(token, origins, r.Repos))
+	mux.Handle("/api/repos/", guardData(token, origins, r.Repos))
+	mux.Handle("/api/capture/", guardData(token, origins, r.Capture))
+	// /api/tools/ shares the same Deps construction as bridge mcp serve so the
+	// two transports cannot drift on PathAllowlist, ReadOnly, or the client
+	// resolver. See buildMCPDeps in mcp.go and internal/mcp/rest.go. The guard
+	// wraps the whole prefix, so it answers before any tool is looked up.
+	mux.Handle("/api/tools/", guardData(token, origins, r.Tools))
+	mux.Handle("/api/agents", guardData(token, origins, r.Agents))
+	// The dispatcher's own history: read-only, but its journal records name an
+	// owner, a repo, an issue number and a title, so it is guarded like the
+	// other reads.
+	mux.Handle("/api/dispatch/", guardData(token, origins, r.Dispatch))
+	mux.Handle("/api/pipeline", guardData(token, origins, r.Pipeline)) // GET only; the handler answers other methods with 405
+
+	// The pipeline actions start paid sessions, so they demand an Origin on the
+	// allowlist rather than merely accepting one.
+	action := requireTokenConfigured(token, requireBearer(token, requireSameOrigin(origins, r.Pipeline)))
+	for _, path := range []string{
+		"/api/pipeline/refresh", "/api/pipeline/enrich", "/api/pipeline/dispatch",
+		"/api/pipeline/clear-lock", "/api/pipeline/clear-reenrich",
+	} {
+		mux.Handle(path, action)
+	}
+
+	registerOverviewRoute(mux, r.Overview, token, origins)
+	registerInboxRoutes(mux, r.Inbox, r.Diff, token, origins)
+	registerUsageRoutes(mux, r.Usage, token, origins)
 }
 
 func runServe(cmd *cobra.Command, _ []string) error {
@@ -204,15 +262,8 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	}
 
 	apiMux := http.NewServeMux()
-	apiMux.Handle("/api/repos/", reposH)
-	apiMux.Handle("/api/repos", reposH)
 	apiToken := os.Getenv("BRIDGE_API_TOKEN")
-	apiMux.Handle("/api/capture/", requireBearer(apiToken, captureH))
-	// /api/tools/ shares the same Deps construction as bridge mcp serve so the
-	// two transports cannot drift on PathAllowlist, ReadOnly, or the client
-	// resolver. See buildMCPDeps in mcp.go and internal/mcp/rest.go.
-	apiMux.Handle("/api/tools/", requireBearer(apiToken, imcp.RESTHandler(restDeps(toolDeps, serveAllowWrites))))
-	apiMux.Handle("/api/agents", agentsH)
+	origins := newOriginAllowlist(servePort, os.Getenv("BRIDGE_COCKPIT_ORIGINS"))
 
 	clients := cachedClients(clientForMCP(reposRoots()))
 	bots := pipelineBots(os.Getenv(envPipelineBots))
@@ -221,9 +272,6 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	})
 	go collector.Run(ctx)
 	pipelineH := pipelineHandler(ctx, collector, reposWithMeta, clients)
-	origins := newOriginAllowlist(servePort, os.Getenv("BRIDGE_COCKPIT_ORIGINS"))
-	registerOverviewRoute(apiMux, overviewH, apiToken, origins)
-	guarded := requireTokenConfigured(apiToken, requireBearer(apiToken, requireSameOrigin(origins, pipelineH)))
 	inboxH := &api.InboxHandler{
 		Inbox:  collector.Inbox,
 		Detail: collector.IssueDetail,
@@ -248,10 +296,9 @@ func runServe(cmd *cobra.Command, _ []string) error {
 			return inboxDiff(c, collector, reposWithMeta, clients, diffCache, owner, name, number)
 		},
 	}
-	registerInboxRoutes(apiMux, inboxH, diffH, apiToken, origins)
-	// The dispatcher's own history: read-only and open, like GET /api/pipeline.
-	// It reads the tick journal off disk — no forge call, no local state write.
-	apiMux.Handle("/api/dispatch/", &api.DispatchHandler{
+	// The dispatcher's own history: read-only, reading the tick journal off disk
+	// — no forge call, no local state write.
+	dispatchH := &api.DispatchHandler{
 		Ticks: func(since time.Time) ([]dispatch.JournalRecord, error) {
 			return dispatch.ReadJournal(dispatchJournalDir(), since)
 		},
@@ -262,14 +309,22 @@ func runServe(cmd *cobra.Command, _ []string) error {
 			s, _ := repoScope.Current()
 			return func(owner, name string) bool { return s.Allows("github", owner, name) }
 		},
-	})
-	registerUsageRoutes(apiMux, newUsageHandler())
-	apiMux.Handle("/api/pipeline", pipelineH) // GET only; the handler answers other methods with 405
-	apiMux.Handle("/api/pipeline/refresh", guarded)
-	apiMux.Handle("/api/pipeline/enrich", guarded)
-	apiMux.Handle("/api/pipeline/dispatch", guarded)
-	apiMux.Handle("/api/pipeline/clear-lock", guarded)
-	apiMux.Handle("/api/pipeline/clear-reenrich", guarded)
+	}
+
+	// Every /api route is mounted here, and nowhere else: a direct
+	// apiMux.Handle would bypass the guard without any test noticing.
+	registerAPIRoutes(apiMux, apiRoutes{
+		Overview: overviewH,
+		Repos:    reposH,
+		Capture:  captureH,
+		Tools:    imcp.RESTHandler(restDeps(toolDeps, serveAllowWrites)),
+		Agents:   agentsH,
+		Dispatch: dispatchH,
+		Pipeline: pipelineH,
+		Inbox:    inboxH,
+		Diff:     diffH,
+		Usage:    newUsageHandler(),
+	}, apiToken, origins)
 
 	// Broadcast overview-updated every 10s so connected clients stay live.
 	go func() {
@@ -385,44 +440,40 @@ func newCaptureHandler(discover func() ([]core.Repo, error), notify func(eventTy
 // handful of cards at a time.
 const diffCacheSize = 32
 
-// registerInboxRoutes mounts the inbox: its reads are open, and its one write,
-// the merge, is guarded like the pipeline actions.
+// registerInboxRoutes mounts the inbox: its reads are guarded like the other
+// data routes, and its one write, the merge, like the pipeline actions.
 func registerInboxRoutes(mux *http.ServeMux, h *api.InboxHandler, diffH *api.DiffHandler,
 	token string, origins originAllowlist) {
-	mux.Handle("/api/inbox", h) // read-only, open like GET /api/pipeline
-	// The issue detail. Open too, but it is the only open endpoint that can
-	// reach the forge, so the collector answers it from its comment cache
-	// within detailTTL and only for issues the inbox already lists — a page
-	// looping it cannot burn the token's REST quota or read anything else.
-	mux.Handle("/api/inbox/", h)
+	mux.Handle("/api/inbox", guardData(token, origins, h)) // read-only, guarded like GET /api/pipeline
+	// The issue detail. It is the only read that can reach the forge, so the
+	// collector answers it from its comment cache within detailTTL and only for
+	// issues the inbox already lists — a page looping it cannot burn the
+	// token's REST quota or read anything else.
+	mux.Handle("/api/inbox/", guardData(token, origins, h))
 	// The one write the inbox owns. Registered as its own exact pattern, which
 	// wins over /api/inbox/ in ServeMux, and behind the same guard the pipeline
 	// actions use: token configured, bearer, same origin.
 	mux.Handle("/api/inbox/merge", requireTokenConfigured(token,
 		requireBearer(token, requireSameOrigin(origins, h.MergeHandler()))))
-	// The diff: the only inbox read that serves source code, so it is the
-	// inbox's only token-guarded GET. No Origin check — a browser sends no Origin on a
-	// same-origin GET, and a bearer header is never attached cross-site, so
-	// the read is not CSRF-able.
+	// The diff: the only inbox read that serves source code. No Origin check at
+	// all, unlike the other reads — a browser sends no Origin on a same-origin
+	// GET, and a bearer header is never attached cross-site, so the read is not
+	// CSRF-able.
 	mux.Handle("/api/inbox/diff", requireTokenConfigured(token, requireBearer(token, diffH)))
 }
 
-// registerUsageRoutes mounts this host's weekly subscription usage: read-only
-// and open, like the dispatcher's history.
+// registerUsageRoutes mounts this host's weekly subscription usage, guarded
+// like the dispatcher's history.
 //
-// Open is a deliberate call, not the inbox's posture inherited by default. The
-// response carries no source code and no secrets, but it does name this host,
-// its projects (home-relative, absolute only for work outside $HOME), its
+// The response carries no source code and no secrets, but it does name this
+// host, its projects (home-relative, absolute only for work outside $HOME), its
 // worktrees and its session IDs. That is metadata about what the operator works
-// on, so it is open on the same terms as the rest of the cockpit's reads: fine
-// on the 127.0.0.1 default and on the trusted LAN `bridge-serve.service` binds
-// to, and not something to expose to a network the operator does not own. An
-// operator reaching the cockpit from a phone off-LAN should tunnel rather than
-// bind it publicly — see docs/cockpit.md, "Auth".
-func registerUsageRoutes(mux *http.ServeMux, h *api.UsageHandler) {
+// on — including private repos — so it falls under the rule the other data
+// routes follow: the token is required, see docs/cockpit.md, "Auth".
+func registerUsageRoutes(mux *http.ServeMux, h *api.UsageHandler, token string, origins originAllowlist) {
 	// The scanner's per-file cache lives on the handler, so a reloaded Stats
 	// page does not re-read the whole transcript tree.
-	mux.Handle("/api/usage/weekly", h)
+	mux.Handle("/api/usage/weekly", guardData(token, origins, h))
 }
 
 // newUsageHandler wires the weekly usage view to this host's transcripts, the
