@@ -179,6 +179,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refuses at from about $4.8 of real spend to $9.60; `window_budget_usd: 6.0`
   restores the old trip point. See "Deduplication changed the unit" in
   `docs/dispatch.md`. (#456)
+- `bridge dispatch`: the lane gate accepts a trailing YAML comment after
+  `ai-review-ai-merge: true` (`true  # note`), the way YAML itself does, instead
+  of downgrading the repo to `hitl` with `agent.yml lacks ai-review-ai-merge:
+  true`. A commented-out line still opts out, and so does `true#note`, where the
+  missing space before `#` means YAML reads no comment at all (#429).
+
 - `bridge dispatch`: the global and per-repo WIP caps count only open PRs
   opened by a trusted pipeline identity (`BRIDGE_PIPELINE_BOTS`). Hand-written
   PRs that close an issue no longer block the autonomous lane at `repo at WIP`.
