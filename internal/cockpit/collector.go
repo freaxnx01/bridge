@@ -17,6 +17,7 @@ import (
 	"github.com/freaxnx01/bridge/internal/core"
 	"github.com/freaxnx01/bridge/internal/dispatch"
 	"github.com/freaxnx01/bridge/internal/forge"
+	"github.com/freaxnx01/bridge/internal/scope"
 )
 
 // maxConcurrentFetches bounds the per-repo fan-out against the forges.
@@ -30,6 +31,8 @@ const (
 	// sourceDispatch is not a CollectedAt key: the preview refreshes with the
 	// issues source. It names the live preview's errors on the board.
 	sourceDispatch = "dispatch"
+	// sourceScope names the repo-scope file's own load errors on the board.
+	sourceScope = "scope"
 )
 
 // SSE event names the collector publishes, one per payload it serves.
@@ -89,6 +92,11 @@ type Sources struct {
 	// repos given, read-only. It may be nil, which turns the board's verdict
 	// badges and gate strip off rather than failing.
 	Preview func(ctx context.Context, repos []dispatch.RepoInput) (dispatch.Tick, error)
+	// Scope reports this instance's repo scope, re-read per call because the
+	// operator edits the file while serve runs. A returned error means the
+	// file is unreadable and the scope is the last good one. It may be nil,
+	// which puts every repo in scope.
+	Scope func() (scope.Scope, error)
 }
 
 // Intervals are the refresh periods per source. A zero interval disables the ticker.
@@ -118,8 +126,12 @@ type Collector struct {
 	comments map[issueKey]cachedComments
 	evidence map[prKey]cachedEvidence
 
-	mu          sync.Mutex
-	repos       []RepoData
+	mu    sync.Mutex
+	repos []RepoData
+	// hidden are the repos the scope keeps off this instance: their paths are
+	// all the board needs, to drop the sessions running in them.
+	hidden      []RepoData
+	scope       scope.Scope
 	sessions    []agentview.Session
 	collectedAt map[string]time.Time
 	errs        map[string]SourceError
@@ -250,7 +262,33 @@ func (c *Collector) Board() Board {
 	b.Errors = slices.Clone(b.Errors)
 	b.Skipped = slices.Clone(b.Skipped)
 	b.Gates = clonedGates(b.Gates)
+	b.Scope = clonedScope(b.Scope)
 	return b
+}
+
+// scopeInfo is the active scope as the board reports it, nil when the scope
+// hides nothing. The slices stay non-nil so the header reads `[]`, not `null`.
+func scopeInfo(s scope.Scope) *ScopeInfo {
+	if !s.Active() {
+		return nil
+	}
+	return &ScopeInfo{Exclude: patterns(s.Exclude), Include: patterns(s.Include)}
+}
+
+func patterns(ps []string) []string {
+	if ps == nil {
+		return []string{}
+	}
+	return slices.Clone(ps)
+}
+
+// clonedScope deep-copies the scope block so a caller holding the board cannot
+// write through to the collector's own copy.
+func clonedScope(s *ScopeInfo) *ScopeInfo {
+	if s == nil {
+		return nil
+	}
+	return &ScopeInfo{Exclude: slices.Clone(s.Exclude), Include: slices.Clone(s.Include)}
 }
 
 // clonedGates deep-copies the gate block so a caller holding the board cannot
@@ -393,7 +431,11 @@ func (c *Collector) refreshPreview(ctx context.Context, repos []RepoData) {
 
 // dispatchInputs is the snapshot as the dispatcher reads it. Only GitHub repos
 // go in: ai-implement runs on GitHub Actions, so there is no pipeline to
-// dispatch to elsewhere, and the CLI tick fetches the same set.
+// dispatch to elsewhere. It is not the set the CLI tick fetches: the snapshot
+// holds only in-scope repos, and PRs only for wired repos with a candidate,
+// while the tick reads the PRs of every discovered GitHub repo. So the
+// preview's global open-PR count can fall short of the tick's — an accepted
+// approximation, since fetching more would cost forge calls for hidden repos.
 func dispatchInputs(repos []RepoData) []dispatch.RepoInput {
 	out := make([]dispatch.RepoInput, 0, len(repos))
 	for _, rd := range repos {
@@ -914,7 +956,52 @@ func (c *Collector) listRepos() ([]core.Repo, bool) {
 		c.publish()
 		return nil, false
 	}
-	return repos, true
+	return c.applyScope(repos), true
+}
+
+// applyScope splits the discovered repos into the ones this instance shows and
+// the ones its scope hides. It is the single funnel before every forge
+// fan-out, so a hidden repo costs no call at all; dropping it from the last
+// snapshot too makes an edit to the file take effect on the next runs tick
+// rather than the next issues tick.
+func (c *Collector) applyScope(repos []core.Repo) []core.Repo {
+	if c.src.Scope == nil {
+		return repos
+	}
+	s, err := c.src.Scope()
+	inScope := make([]core.Repo, 0, len(repos))
+	var hidden []RepoData
+	for _, r := range repos {
+		if s.Allows(r.Forge, r.Owner, r.Name) {
+			inScope = append(inScope, r)
+			continue
+		}
+		hidden = append(hidden, baseRepoData(r, false))
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err != nil {
+		c.setErrLocked(sourceScope, err)
+	} else {
+		delete(c.errs, sourceScope)
+	}
+	c.scope = s
+	c.hidden = hidden
+	for _, rd := range hidden {
+		hiddenKey := repoName(rd)
+		delete(c.unsupported, hiddenKey)
+		// A per-repo source error outlives the repo that raised it: the issues
+		// and runs passes only clear the keys of the repos they collected, and
+		// a hidden repo is in neither pass again. Left behind, the board keeps
+		// naming the repo the scope is there to hide.
+		delete(c.errs, "issues "+hiddenKey)
+		delete(c.errs, "runs "+hiddenKey)
+	}
+	c.repos = slices.DeleteFunc(c.repos, func(rd RepoData) bool {
+		return !s.Allows(rd.Forge, rd.Owner, rd.Name)
+	})
+	return inScope
 }
 
 // fanOut runs fn for every item with at most maxConcurrentFetches in flight,
@@ -987,7 +1074,8 @@ func (c *Collector) publish() {
 // rebuildLocked recomputes board and inbox and reports, per payload, whether
 // it differs from the previous one apart from CollectedAt.
 func (c *Collector) rebuildLocked() (board, inbox bool) {
-	b := BuildBoard(Input{Repos: slices.Clone(c.repos), Sessions: c.sessions,
+	b := BuildBoard(Input{Repos: slices.Clone(c.repos), Hidden: slices.Clone(c.hidden),
+		Scope: scopeInfo(c.scope), Sessions: c.sessions,
 		DispatchPaused: c.src.Paused(), Preview: c.preview})
 	b.IntervalsSeconds = map[string]int{
 		sourceIssues:   int(c.iv.Issues / time.Second),

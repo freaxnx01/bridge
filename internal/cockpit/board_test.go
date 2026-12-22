@@ -2,6 +2,7 @@ package cockpit
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -355,5 +356,48 @@ func TestBuildBoard_PreviewLaneDowngrade_ShowsOnTheCard(t *testing.T) {
 
 	if b.Ready[0].LaneReason != d.Candidate.LaneReason {
 		t.Errorf("laneReason = %q", b.Ready[0].LaneReason)
+	}
+}
+
+func TestBuildBoard_SessionInHiddenRepo_Dropped(t *testing.T) {
+	in := Input{
+		Repos:  []RepoData{{Forge: "github", Owner: "o", Name: "bridge", Path: "/r/bridge"}},
+		Hidden: []RepoData{{Forge: "github", Owner: "o", Name: "game", Path: "/r/game"}},
+		Sessions: []agentview.Session{
+			{SessionID: "a", CWD: "/r/bridge"},
+			{SessionID: "b", CWD: "/r/game/.worktrees/wt-1"},
+			{SessionID: "c", CWD: "/elsewhere"},
+		},
+	}
+
+	var ids []string
+	for _, c := range BuildBoard(in).Running {
+		ids = append(ids, c.SessionID)
+	}
+
+	if !slices.Equal(ids, []string{"a", "c"}) {
+		t.Fatalf("sessions = %v, want [a c]", ids)
+	}
+}
+
+// A hidden clone nested inside a shown one must not take the session with it:
+// the longest prefix wins, as it does between two shown repos.
+func TestBuildBoard_SessionInShownRepoNestedUnderHidden_Kept(t *testing.T) {
+	in := Input{
+		Repos:  []RepoData{{Forge: "github", Owner: "o", Name: "bridge", Path: "/r/group/bridge"}},
+		Hidden: []RepoData{{Forge: "github", Owner: "o", Name: "group", Path: "/r/group"}},
+		Sessions: []agentview.Session{
+			{SessionID: "a", CWD: "/r/group/bridge/.worktrees/wt-1"},
+			{SessionID: "b", CWD: "/r/group/other"},
+		},
+	}
+
+	var ids []string
+	for _, c := range BuildBoard(in).Running {
+		ids = append(ids, c.SessionID)
+	}
+
+	if !slices.Equal(ids, []string{"a"}) {
+		t.Fatalf("sessions = %v, want [a]", ids)
 	}
 }

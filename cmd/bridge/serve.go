@@ -25,6 +25,7 @@ import (
 	"github.com/freaxnx01/bridge/internal/forge"
 	imcp "github.com/freaxnx01/bridge/internal/mcp"
 	"github.com/freaxnx01/bridge/internal/remote"
+	"github.com/freaxnx01/bridge/internal/scope"
 	"github.com/freaxnx01/bridge/internal/usage"
 	"github.com/freaxnx01/bridge/internal/web"
 )
@@ -165,13 +166,21 @@ func runServe(cmd *cobra.Command, _ []string) error {
 
 	overviewH := &api.OverviewHandler{Build: toolDeps.BuildOverview}
 
+	// One reloader for the process: the collector, /api/repos and the
+	// dispatcher area all read the same file, re-read per call so an edit
+	// applies while serve runs.
+	repoScope := &scope.Reloader{Path: repoScopePath(), Log: slog.Default()}
+
 	reposH := &api.ReposHandler{
 		// reposWithMeta, not discoverAllRoots: discovery alone leaves Desc and Topics
 		// empty, because those live in the repo-meta.json cache rather than on disk in
 		// the clone. GET /api/repos is what FlowHub's Skills:Bridge catalogue reads, and
 		// its repo inference matches on name + description — served un-enriched, every
 		// description is blank and inference silently degrades to name-only matching.
-		Discover: reposWithMeta,
+		//
+		// Scoped: a repo this instance hides is absent from the list and its
+		// detail answers 404, without the forge call the detail would cost.
+		Discover: scopedRepos(reposWithMeta, repoScope.Current),
 		Issues: func(c context.Context, forgeName, owner, repo string) ([]forge.Issue, error) {
 			cl := clientFor(forgeName)
 			if cl == nil {
@@ -207,7 +216,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 
 	clients := cachedClients(clientForMCP(reposRoots()))
 	bots := pipelineBots(os.Getenv(envPipelineBots))
-	collector := cockpit.NewCollector(cockpitSources(clients, bots), cockpit.DefaultIntervals(), time.Now, func(ev string) {
+	collector := cockpit.NewCollector(cockpitSources(clients, bots, repoScope), cockpit.DefaultIntervals(), time.Now, func(ev string) {
 		hub.Broadcast(web.Event{Type: ev})
 	})
 	go collector.Run(ctx)
@@ -245,6 +254,13 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	apiMux.Handle("/api/dispatch/", &api.DispatchHandler{
 		Ticks: func(since time.Time) ([]dispatch.JournalRecord, error) {
 			return dispatch.ReadJournal(dispatchJournalDir(), since)
+		},
+		// One read of the scope file per request, and that scope then judges
+		// every decision in the response. The journal names an owner and a
+		// repo but no forge, and the dispatcher only ever acts on GitHub.
+		Scope: func() func(owner, name string) bool {
+			s, _ := repoScope.Current()
+			return func(owner, name string) bool { return s.Allows("github", owner, name) }
 		},
 	})
 	registerUsageRoutes(apiMux, newUsageHandler())

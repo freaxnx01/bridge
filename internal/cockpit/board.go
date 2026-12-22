@@ -74,6 +74,12 @@ type SkippedForge struct {
 	Repos int    `json:"repos"`
 }
 
+// ScopeInfo is the instance's active repo scope as the header reports it.
+type ScopeInfo struct {
+	Exclude []string `json:"exclude"`
+	Include []string `json:"include"`
+}
+
 // Board is the Pipeline board's whole payload.
 type Board struct {
 	Running          []RunningCard        `json:"running"`
@@ -88,6 +94,11 @@ type Board struct {
 	// Gates are the dispatcher's bounds as of the live preview, nil when there
 	// is none (no preview source, or it has not succeeded once yet).
 	Gates *dispatch.Gates `json:"gates,omitempty"`
+	// ScopeHidden is how many local repos this instance's scope keeps off the
+	// board; Scope names the patterns doing the hiding, nil when none do. The
+	// hiding is never silent: the header shows both.
+	ScopeHidden int        `json:"scopeHidden"`
+	Scope       *ScopeInfo `json:"scope,omitempty"`
 }
 
 // RepoData is the collected state of one repo. Comments holds the run-report
@@ -113,7 +124,12 @@ type RepoData struct {
 
 // Input is everything BuildBoard needs.
 type Input struct {
-	Repos          []RepoData
+	Repos []RepoData
+	// Hidden are the repos the scope keeps off the board. They carry no issues
+	// — nothing was ever fetched for them — only the paths that let a session
+	// running in one be dropped too.
+	Hidden         []RepoData
+	Scope          *ScopeInfo
 	Sessions       []agentview.Session
 	DispatchPaused bool
 	// Preview is the dispatcher's read-only verdict on the next acting tick,
@@ -145,6 +161,8 @@ func BuildBoard(in Input) Board {
 		Errors:          []SourceError{},
 		Skipped:         []SkippedForge{},
 		DispatchPaused:  in.DispatchPaused,
+		ScopeHidden:     len(in.Hidden),
+		Scope:           in.Scope,
 	}
 	var ready []dispatch.Candidate
 	var cols columns
@@ -310,9 +328,21 @@ func singleAIImplement(issues []forge.Issue) (forge.Issue, bool) {
 }
 
 func sessionCards(in Input) []RunningCard {
+	// Resolved over the hidden repos too, and by longest prefix: a session in
+	// a hidden clone's worktree has to disappear with it rather than show as
+	// an unattributed card, while a shown clone nested under a hidden one
+	// still wins its own sessions.
+	all := slices.Concat(in.Repos, in.Hidden)
+	hidden := make(map[string]bool, len(in.Hidden))
+	for _, rd := range in.Hidden {
+		hidden[repoName(rd)] = true
+	}
 	out := make([]RunningCard, 0, len(in.Sessions))
 	for _, s := range in.Sessions {
-		repo, forgeName := repoForCWD(in.Repos, s.CWD)
+		repo, forgeName := repoForCWD(all, s.CWD)
+		if hidden[repo] {
+			continue
+		}
 		out = append(out, RunningCard{
 			Kind: KindSession, Forge: forgeName, Repo: repo, Title: s.Name,
 			Status: s.Status, Since: s.StartedAt, SessionID: s.SessionID, CWD: s.CWD,

@@ -152,3 +152,53 @@ describe('Dispatcher area', () => {
     await screen.findByRole('alert')
   })
 })
+
+describe('Dispatcher repo scope', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('shows the out-of-scope note and reveals with scope=all', async () => {
+    stubFetch([
+      ['/api/dispatch/history', history({ scopeHidden: 2 })],
+      ['/api/dispatch/ticks/', tickRecord()],
+    ])
+    render(Dispatcher)
+
+    await screen.findByText("2 entries from repos outside this instance's scope")
+    expect(requests[0]).toBe('/api/dispatch/history?days=7')
+
+    await fireEvent.click(screen.getByRole('button', { name: 'show' }))
+
+    await waitFor(() => expect(requests).toContain('/api/dispatch/history?days=7&scope=all'))
+    expect(screen.getByRole('button', { name: 'hide' })).toBeTruthy()
+  })
+
+  it('shows no note when scopeHidden is 0', async () => {
+    stubFetch([
+      ['/api/dispatch/history', history()],
+      ['/api/dispatch/ticks/', tickRecord()],
+    ])
+    render(Dispatcher)
+
+    await screen.findByText('#387')
+    expect(screen.queryByText(/outside this instance's scope/)).toBeNull()
+  })
+
+  it('keeps an open tick revealed too', async () => {
+    stubFetch([
+      ['/api/dispatch/history', history({ scopeHidden: 2 })],
+      ['/api/dispatch/ticks/', tickRecord()],
+    ])
+    render(Dispatcher)
+    await screen.findByText('#387')
+    await fireEvent.click(document.querySelectorAll('.timeline .chip')[0])
+    await waitFor(() => expect(requests.some((u) => u.startsWith('/api/dispatch/ticks/'))).toBe(true))
+
+    await fireEvent.click(screen.getByRole('button', { name: 'show' }))
+
+    await waitFor(() =>
+      expect(requests.some((u) => u.startsWith('/api/dispatch/ticks/') && u.includes('scope=all'))).toBe(true),
+    )
+  })
+})

@@ -23,6 +23,7 @@ import (
 	"github.com/freaxnx01/bridge/internal/core"
 	"github.com/freaxnx01/bridge/internal/dispatch"
 	"github.com/freaxnx01/bridge/internal/forge"
+	"github.com/freaxnx01/bridge/internal/scope"
 )
 
 // launchTimeout bounds one `bridge launch` child: --rc-wait plus session startup.
@@ -106,9 +107,11 @@ const runsPerRepo = 30
 // state. Clients are resolved per owner, like the MCP server does, because the
 // service gets its tokens from each forge directory's .envrc, not GH_TOKEN.
 // bots are the trusted pipeline identities the merge cards are read against.
-func cockpitSources(resolve clientResolver, bots []string) cockpit.Sources {
+// reloader is the instance's repo scope, nil when there is none.
+func cockpitSources(resolve clientResolver, bots []string, reloader *scope.Reloader) cockpit.Sources {
 	return cockpit.Sources{
 		Repos: reposWithMeta,
+		Scope: scopeSource(reloader),
 		Wired: repoWired,
 		Issues: func(ctx context.Context, r core.Repo) ([]forge.Issue, error) {
 			if !boardForge(r.Forge) {

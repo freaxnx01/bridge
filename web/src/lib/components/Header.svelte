@@ -1,7 +1,26 @@
 <script>
-  let { area, staleCount = 0, dispatchPaused = false, inboxCount = 0, onToken } = $props();
+  let {
+    area,
+    staleCount = 0,
+    dispatchPaused = false,
+    inboxCount = 0,
+    scopeHidden = 0,
+    scope = null,
+    onToken,
+  } = $props();
 
   const placeholders = ['Repos', 'Issues&PRs', 'Integration', 'Infra'];
+
+  // The patterns doing the hiding, one line each: the count alone would leave
+  // the operator guessing which repos are missing and why.
+  const scopeTitle = $derived(
+    [
+      scope?.exclude?.length ? `exclude: ${scope.exclude.join(', ')}` : '',
+      scope?.include?.length ? `include: ${scope.include.join(', ')}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  );
 </script>
 
 <header class="app-header">
@@ -23,6 +42,9 @@
   <span class="signals">
     {#if staleCount > 0}<span class="signal warn">⚠ {staleCount} source{staleCount === 1 ? '' : 's'} stale</span>{/if}
     {#if dispatchPaused}<span class="signal">⏸ dispatch paused</span>{/if}
+    {#if scopeHidden > 0}<span class="signal" title={scopeTitle}
+        >{scopeHidden} repo{scopeHidden === 1 ? '' : 's'} hidden by scope</span
+      >{/if}
     <button type="button" class="token" aria-label="API token" title="API token" onclick={onToken}>🔑</button>
   </span>
 </header>

@@ -68,6 +68,8 @@
   {area}
   {staleCount}
   dispatchPaused={$pipeline?.dispatchPaused ?? false}
+  scopeHidden={$pipeline?.scopeHidden ?? 0}
+  scope={$pipeline?.scope ?? null}
   {inboxCount}
   onToken={() => requestToken()}
 />

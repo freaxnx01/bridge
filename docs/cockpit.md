@@ -173,6 +173,15 @@ re-read on every refresh, so config edits show without restarting `serve`.
   nightly count/cap, global open PRs/cap, paused, last tick, and each lane's mode
   and count. Same figures as `bridge dispatch status`.
 
+The **global open-PR gate is an approximation.** The preview counts open agent
+PRs only in the repos this cockpit collects them for: in-scope repos (see "Repo
+scope"), and among those only wired GitHub repos with a Ready or Held candidate.
+The real tick counts them in every discovered GitHub repo. So when agent PRs
+are open in a hidden repo, or in a repo with no candidate, the strip can show
+the gate open and a Ready badge `next` while the tick refuses with the global
+open-PR cap. Closing the gap would cost forge calls for hidden repos, which the
+scope exists to avoid.
+
 A failed preview shows under `errors` with source `dispatch`; the last good
 preview is kept.
 
@@ -191,6 +200,13 @@ so it shows dry-run and live ticks alike. Read-only: no buttons.
   and opens the latest.
 - **Tick detail:** the ranked list from that tick: rank, verdict, deciding rung,
   skip reason, and the gates at that moment.
+- **Repo scope:** the summary and the tick detail list in-scope entries only,
+  but not silently — a note says "N entries from repos outside this instance's
+  scope" with a `show` / `hide` toggle that re-loads with `?scope=all`. The
+  dispatcher's repo set comes from `dispatch.json`, not from this instance's
+  scope, so it can still act on repos the cockpit hides, and those actions
+  spend budget and open PRs. A tick header's picked/skipped counts reflect the
+  in-scope decisions unless they are revealed.
 
 ## Stats area
 
@@ -284,6 +300,68 @@ Classification is first match wins:
 4. `ai-implement`: already dispatched, not a candidate (its workflow run shows under Running).
 5. Otherwise, on a wired GitHub repo: `dispatch.Eligible` decides. Eligible: Ready. Rejected with `outside active milestone` or `open PR`: Held. Rejected with `no implementation plan` or `empty body`: Needs enrichment, with that reason shown as a badge on the card (these can be enriched; Enrich accepts them). Any other rejection is dropped. On unwired or non-GitHub repos such issues are dropped.
 
+## Repo scope
+
+One serve instance does not have to show every clone under the repos root. A
+host file names the repos this cockpit is about:
+
+`$XDG_CONFIG_HOME/bridge-serve/repos.json`, else
+`~/.config/bridge-serve/repos.json` — the directory that already holds serve's
+`env`.
+
+```json
+{
+  "scope": {
+    "exclude": ["github:freaxnx01/*"],
+    "include": ["github:freaxnx01/bridge",
+                "github:freaxnx01/ai-instructions",
+                "github:freaxnx01/agent-workflow"]
+  }
+}
+```
+
+- Keys are `forge:owner/name`; patterns are `path.Match` globs, so `*` does not
+  cross the `/`. Both sides are matched lower-cased, so a `FreaxNX01/Bridge`
+  clone cannot slip past `github:freaxnx01/*`.
+- A repo is **in scope unless** an `exclude` pattern matches it **and** no
+  `include` pattern does. No file, or no `scope` key, means every repo is in
+  scope — today's behaviour on a host that never wrote the file. Unknown
+  top-level keys are ignored.
+- The file is re-read on **every collect** (so at most 60 s old): a repo newly
+  hidden by an edit leaves the board within one runs tick. `GET /api/repos` and
+  the dispatcher history re-read it once **per request** — once, not once per
+  repo or per decision, so a single response judges everything it carries
+  against the same scope.
+
+What an out-of-scope repo does:
+
+- It costs **no forge call at all** — no issues, PRs, milestones, runs,
+  comments, merge evidence or repo detail. The scope is applied before the
+  per-repo fan-out, not after it.
+- It is absent from `GET /api/pipeline`, `GET /api/inbox`, `GET /api/repos`
+  (list and detail — the detail answers `404`), and from the board's sessions:
+  a session running in a hidden clone or one of its `.worktrees/` disappears
+  with it rather than showing as an unattributed card. A source error it raised
+  before it was hidden (`issues owner/name`, `runs owner/name`) leaves `errors`
+  with it, so the board stops naming it.
+- Enrich, dispatch, clear-lock, merge and diff refuse it exactly as they refuse
+  an unknown repo (`409 not on the board` / `not on the inbox`), because they
+  look the card up on the board first.
+
+The hiding is never silent: the header shows "N repos hidden by scope" with the
+patterns as its tooltip, and `GET /api/pipeline` carries `scopeHidden`.
+
+A malformed file — invalid JSON, a pattern `path.Match` rejects, a pattern
+without a `forge:` prefix, or `include` patterns with no `exclude` (which would
+hide nothing, since `include` only re-admits what an `exclude` hid) — keeps the **last good scope** (no scope at all when
+there has not been one yet, so a typo on a fresh host hides nothing). It shows
+under `errors` with source `scope` and logs one warning per distinct error, not
+one per minute.
+
+**Not scoped:** `bridge dispatch` (`dispatch.json` owns the dispatcher's repo
+set — see the Dispatcher area below), `GET /api/overview`, `GET /api/agents`,
+`/api/capture/` and `/api/tools/`.
+
 ## Refresh intervals and rate limits
 
 | Source | Interval |
@@ -328,7 +406,9 @@ guarded (see Auth).
   "collectedAt": {"issues": "RFC3339", "runs": "RFC3339", "sessions": "RFC3339"},
   "intervalsSeconds": {"issues": 600, "runs": 60, "sessions": 5},
   "errors": [{"source": "issues owner/name", "error": "", "since": "RFC3339"}],
-  "skipped": [{"forge": "ado", "repos": 10}]
+  "skipped": [{"forge": "ado", "repos": 10}],
+  "scopeHidden": 0,
+  "scope": {"exclude": ["github:freaxnx01/*"], "include": ["github:freaxnx01/bridge"]}
 }
 ```
 
@@ -342,6 +422,10 @@ when the preview has not run. Empty sections are `[]`, never `null`.
 entry per forge with its repo count, sorted by forge; those repos are not
 errors. A GitHub or Forgejo repo without a token still shows under `errors`. `issue`, `url`,
 `sessionId` and `cwd` are omitted when empty.
+
+`scopeHidden` is how many local repos this instance's scope keeps off the board
+and is always present; `scope` names the patterns doing it and is omitted when
+no scope is active (see "Repo scope").
 
 ### `GET /api/inbox`
 
@@ -416,17 +500,26 @@ than a minute ago (see Refresh intervals and rate limits):
                "evaluatedTicks": 14, "pickedTicks": 3, "topReason": "type: bug vs feat"}],
   "ticks": [{"at": "RFC3339", "mode": "dry-run|live", "trigger": "timer|manual",
              "outcome": "decided", "pickedCount": 1, "skippedCount": 6,
-             "candidates": [{"repo": "owner/name", "issue": 12, "dispatch": true}]}]
+             "candidates": [{"repo": "owner/name", "issue": 12, "dispatch": true}]}],
+  "scopeHidden": 0
 }
 ```
 
 `topReason` is the most frequent `rank_reason` among the ticks that picked the
 issue, else its most frequent skip reason.
 
+Decisions about repos outside this instance's scope are left out before the
+records are summarized; `scopeHidden` counts the distinct `owner/repo#issue`
+they cover. `?scope=all` puts them back — `scopeHidden` is reported either way,
+so the UI's note stays there to toggle back with.
+
 ### `GET /api/dispatch/ticks/{at}`
 
-One full journal record (`at` as RFC3339, exactly as in `ticks[].at`). `400` for a
-malformed timestamp, `404` when no tick has that time.
+One full journal record (`at` as RFC3339, exactly as in `ticks[].at`) plus
+`scopeHidden` for that record. `400` for a malformed timestamp, `404` when no
+tick has that time. `?scope=all` as above. The record's `repos` — the repos the
+tick scanned — is scoped like its decisions, so a hidden repo is not named
+there either.
 
 ### `POST /api/pipeline/refresh`
 

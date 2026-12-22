@@ -16,6 +16,7 @@ import (
 	"github.com/freaxnx01/bridge/internal/core"
 	"github.com/freaxnx01/bridge/internal/dispatch"
 	"github.com/freaxnx01/bridge/internal/forge"
+	"github.com/freaxnx01/bridge/internal/scope"
 )
 
 // fakeWorld backs Sources with maps and call counters. The single-issue maps
@@ -27,6 +28,7 @@ type fakeWorld struct {
 	issues      map[string][]forge.Issue
 	issuesErr   map[string]error
 	runs        map[string][]forge.WorkflowRun
+	runsErr     map[string]error
 	prs         map[string][]forge.PullRequest
 	comments    map[string][]forge.Comment
 	issueErr    map[string]error
@@ -42,12 +44,15 @@ type fakeWorld struct {
 	sessions    []agentview.Session
 	sessErr     error
 	paused      bool
+	scope       *scope.Scope // nil = no scope at all
+	scopeErr    error
 }
 
 func newWorld(repos ...core.Repo) *fakeWorld {
 	return &fakeWorld{
 		repos: repos, wired: map[string]bool{}, issues: map[string][]forge.Issue{},
 		issuesErr: map[string]error{}, runs: map[string][]forge.WorkflowRun{},
+		runsErr:  map[string]error{},
 		prs:      map[string][]forge.PullRequest{},
 		comments: map[string][]forge.Comment{}, issueErr: map[string]error{},
 		detailIssue: map[string]forge.Issue{},
@@ -160,6 +165,9 @@ func (w *fakeWorld) sources() Sources {
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			w.runCalls[key(r)]++
+			if err := w.runsErr[key(r)]; err != nil {
+				return nil, err
+			}
 			return w.runs[key(r)], nil
 		},
 		Issue: func(_ context.Context, r core.Repo, number int) (forge.Issue, []forge.Comment, error) {
@@ -189,6 +197,16 @@ func (w *fakeWorld) sources() Sources {
 		Bots:     mergeBots,
 		Sessions: func(context.Context) ([]agentview.Session, error) { return w.sessions, w.sessErr },
 		Paused:   func() bool { return w.paused },
+		// Read per call, not captured: a test edits the scope while the
+		// collector runs, exactly as the operator edits the file.
+		Scope: func() (scope.Scope, error) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			if w.scope == nil {
+				return scope.Scope{}, w.scopeErr
+			}
+			return *w.scope, w.scopeErr
+		},
 	}
 }
 
@@ -1247,5 +1265,152 @@ func TestCollector_PreviewReceivesRedPRs(t *testing.T) {
 	}
 	if len(got) != 1 || !got[0].RedPRs[7] {
 		t.Errorf("preview input = %+v", got)
+	}
+}
+
+func TestCollectIssues_OutOfScope_NoForgeCall(t *testing.T) {
+	in, out := ghRepo("bridge"), ghRepo("game")
+	w := newWorld(in, out)
+	w.wired[key(in)], w.wired[key(out)] = true, true
+	w.issues[key(out)] = []forge.Issue{gh(1, dispatch.LabelAIImplement)}
+	w.scope = &scope.Scope{Exclude: []string{"github:o/*"}, Include: []string{"github:o/bridge"}}
+	c := NewCollector(w.sources(), Intervals{}, fixedNow, nil)
+
+	c.CollectIssues(context.Background())
+	c.CollectRuns(context.Background())
+
+	for name, m := range map[string]map[string]int{
+		"issues": w.issueCalls, "prs": w.prCalls, "milestones": w.msCalls, "runs": w.runCalls,
+	} {
+		if n := w.calls(m, key(out)); n != 0 {
+			t.Errorf("%s calls for out-of-scope repo = %d, want 0", name, n)
+		}
+	}
+	b := c.Board()
+	if b.ScopeHidden != 1 || b.Scope == nil || !slices.Equal(b.Scope.Exclude, []string{"github:o/*"}) {
+		t.Fatalf("scopeHidden = %d, scope = %+v", b.ScopeHidden, b.Scope)
+	}
+	if !slices.Equal(b.Scope.Include, []string{"github:o/bridge"}) {
+		t.Errorf("scope include = %v", b.Scope.Include)
+	}
+}
+
+func TestCollectIssues_ScopeError_ShowsUnderErrorsAndUsesReturnedScope(t *testing.T) {
+	w := newWorld(ghRepo("bridge"), ghRepo("game"))
+	w.scope = &scope.Scope{Exclude: []string{"github:o/game"}}
+	w.scopeErr = errors.New("repo scope: bad json")
+	c := NewCollector(w.sources(), Intervals{}, fixedNow, nil)
+
+	c.CollectIssues(context.Background())
+
+	b := c.Board()
+	if !slices.ContainsFunc(b.Errors, func(e SourceError) bool { return e.Source == "scope" }) {
+		t.Fatalf("want a scope error, got %+v", b.Errors)
+	}
+	if w.calls(w.issueCalls, "o/game") != 0 {
+		t.Error("the last good scope must still apply")
+	}
+	if w.calls(w.issueCalls, "o/bridge") != 1 {
+		t.Error("an in-scope repo must still be collected")
+	}
+}
+
+func TestCollectIssues_ScopeRecovers_ClearsTheError(t *testing.T) {
+	w := newWorld(ghRepo("bridge"))
+	w.scopeErr = errors.New("repo scope: bad json")
+	c := NewCollector(w.sources(), Intervals{}, fixedNow, nil)
+	c.CollectIssues(context.Background())
+	if !slices.ContainsFunc(c.Board().Errors, func(e SourceError) bool { return e.Source == "scope" }) {
+		t.Fatal("precondition: the scope error is on the board")
+	}
+
+	w.set(func() { w.scopeErr = nil })
+	c.CollectIssues(context.Background())
+
+	if slices.ContainsFunc(c.Board().Errors, func(e SourceError) bool { return e.Source == "scope" }) {
+		t.Error("a readable scope must clear the error")
+	}
+}
+
+func TestCollectRuns_RepoNewlyHidden_DropsFromBoard(t *testing.T) {
+	r := ghRepo("game")
+	w := newWorld(r)
+	w.wired[key(r)] = true
+	w.issues[key(r)] = []forge.Issue{gh(1, dispatch.LabelNeedsEnrichment)}
+	c := NewCollector(w.sources(), Intervals{}, fixedNow, nil)
+	c.CollectIssues(context.Background())
+	if len(c.Board().NeedsEnrichment) != 1 {
+		t.Fatal("precondition: the issue is on the board")
+	}
+
+	w.set(func() { w.scope = &scope.Scope{Exclude: []string{"github:o/game"}} })
+	c.CollectRuns(context.Background())
+
+	if b := c.Board(); len(b.NeedsEnrichment) != 0 || b.ScopeHidden != 1 {
+		t.Fatalf("hidden repo still on the board: needsEnrichment=%d scopeHidden=%d", len(b.NeedsEnrichment), b.ScopeHidden)
+	}
+}
+
+// hasError reports whether the board names this source under errors.
+func hasError(errs []SourceError, source string) bool {
+	return slices.ContainsFunc(errs, func(e SourceError) bool { return e.Source == source })
+}
+
+func TestCollectIssues_RepoNewlyHidden_ClearsItsSourceErrors(t *testing.T) {
+	r := ghRepo("game")
+	w := newWorld(r)
+	w.wired[key(r)] = true
+	w.issues[key(r)] = []forge.Issue{gh(1, dispatch.LabelAIImplement)}
+	w.runsErr[key(r)] = errors.New("runs: no token")
+	c := NewCollector(w.sources(), Intervals{}, fixedNow, nil)
+	c.CollectIssues(context.Background())
+	c.CollectRuns(context.Background())
+	w.set(func() { w.issuesErr[key(r)] = errors.New("issues: no token") })
+	c.CollectIssues(context.Background())
+	if errs := c.Board().Errors; !hasError(errs, "issues o/game") || !hasError(errs, "runs o/game") {
+		t.Fatalf("precondition: want both the issues and the runs error, got %+v", errs)
+	}
+
+	w.set(func() { w.scope = &scope.Scope{Exclude: []string{"github:o/game"}} })
+	c.CollectIssues(context.Background())
+
+	if errs := c.Board().Errors; hasError(errs, "issues o/game") || hasError(errs, "runs o/game") {
+		t.Errorf("a hidden repo is still named under errors: %+v", errs)
+	}
+}
+
+func TestWriteChecks_OutOfScopeRepo_Refused(t *testing.T) {
+	// A merge candidate on a hidden repo is neither a MergeCard nor an issue
+	// detail, which is what makes the write endpoints answer their usual 409.
+	r := ghRepo("game")
+	w := newWorld(r)
+	w.wired[key(r)] = true
+	w.issues[key(r)] = []forge.Issue{gh(3, dispatch.LabelAIDone)}
+	w.scope = &scope.Scope{Exclude: []string{"github:o/*"}}
+	c := NewCollector(w.sources(), Intervals{}, fixedNow, nil)
+
+	c.CollectIssues(context.Background())
+
+	if _, ok := c.MergeCard("o", "game", 3); ok {
+		t.Error("merge card for a hidden repo")
+	}
+	if _, err := c.IssueDetail(context.Background(), "o", "game", 3); !errors.Is(err, ErrUnknownRepo) {
+		t.Errorf("IssueDetail err = %v, want ErrUnknownRepo", err)
+	}
+}
+
+func TestCollector_NilScopeSource_AllInScope(t *testing.T) {
+	w := newWorld(ghRepo("a"))
+	src := w.sources()
+	src.Scope = nil
+	c := NewCollector(src, Intervals{}, fixedNow, nil)
+
+	c.CollectIssues(context.Background())
+
+	if b := c.Board(); b.ScopeHidden != 0 || b.Scope != nil {
+		t.Fatalf("scopeHidden = %d, scope = %+v", b.ScopeHidden, b.Scope)
+	}
+	if w.calls(w.issueCalls, "o/a") != 1 {
+		t.Error("a collector without a scope source must collect every repo")
 	}
 }
