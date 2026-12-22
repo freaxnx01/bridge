@@ -1,6 +1,8 @@
 package dispatch
 
 import (
+	"errors"
+	"path"
 	"testing"
 	"time"
 
@@ -70,6 +72,7 @@ func TestRepoPriorityRank(t *testing.T) {
 		{"first match wins over later overlapping pattern", "game-tetris", []string{"*", "game-*"}, 0},
 		{"no match falls after every entry", "bridge", []string{"agent-workflow", "game-*"}, 2},
 		{"empty pattern list ranks every repo 0", "anything", nil, 0},
+		{"malformed pattern does not match, does not panic", "repo", []string{"[bad", "repo"}, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -78,6 +81,14 @@ func TestRepoPriorityRank(t *testing.T) {
 				t.Errorf("repoPriorityRank(%q, %v) = %d, want %d", tt.repo, tt.patterns, got, tt.want)
 			}
 		})
+	}
+}
+
+// The malformed-pattern row above only pins the soft-fail if its fixture is
+// genuinely malformed; guard that so an edit can't turn it into a plain miss.
+func TestRepoPriorityRank_MalformedFixture_IsBadPattern(t *testing.T) {
+	if _, err := path.Match("[bad", "repo"); !errors.Is(err, path.ErrBadPattern) {
+		t.Fatalf("path.Match(%q, %q) err = %v, want path.ErrBadPattern", "[bad", "repo", err)
 	}
 }
 
