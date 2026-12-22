@@ -209,9 +209,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   full refresh — now hold the cache's write lock while they rewrite it, so a
   clone that lands during a refresh is no longer silently dropped. (#281)
 - `cross_forge_status` / `GET /api/overview`: issues now load with the per-owner
-  direnv tokens the MCP tools use (they were always empty under `bridge-mcp`);
-  per-repo fetch failures are reported in `IssuesErr` / `IssuesSkipped`, and a
-  fetch where every repo fails returns an error instead of an empty overview (#324).
+  direnv tokens the MCP tools use (they were always empty under `bridge-mcp`),
+  falling back to the process environment (`GH_TOKEN` / `GITLAB_TOKEN` /
+  `FORGEJO_TOKEN`) where direnv has no scope, so GitLab repos and
+  env-configured deployments keep their issues. Repos with no token configured
+  and repos whose listing failed are reported in `IssuesErr` / `IssuesSkipped`
+  (and shown in nav's Overview) instead of vanishing from the ranked list; only
+  a fetch where every repo that had a client failed returns an error rather than
+  an empty overview (#324).
 
 - `bridge dispatch`: the global and per-repo WIP caps count only open PRs
   opened by a trusted pipeline identity (`BRIDGE_PIPELINE_BOTS`). Hand-written

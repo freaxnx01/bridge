@@ -97,6 +97,35 @@ func TestViewOverview_RendersTiersAndScores(t *testing.T) {
 	}
 }
 
+func TestViewOverview_PartialIssueFetch_ShowsSkippedRepoNotice(t *testing.T) {
+	m := initialModel(Config{})
+	m.screen = screenOverview
+	m.width, m.height = 120, 40
+	m.overviewState = loadOK
+	m.overview = overview.Snapshot{
+		Ranked:        []overview.RankedItem{{Repo: "bridge", Title: "wire api", Value: 4, Effort: 2, Score: 2.0}},
+		IssuesErr:     "3 of 10 repos could not be listed; first: github/o/a: no client configured",
+		IssuesSkipped: 3,
+	}
+	out := m.viewOverview()
+	for _, want := range []string{"⚠ 3 repos unavailable", "no client configured", "wire api"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("viewOverview missing %q (partial fetch must be visible)\n---\n%s", want, out)
+		}
+	}
+}
+
+func TestViewOverview_SingleSkippedRepo_UsesSingularNoun(t *testing.T) {
+	m := initialModel(Config{})
+	m.screen = screenOverview
+	m.width, m.height = 120, 40
+	m.overviewState = loadOK
+	m.overview = overview.Snapshot{IssuesErr: "1 of 2 repos could not be listed; first: github/o/a: boom", IssuesSkipped: 1}
+	if out := m.viewOverview(); !strings.Contains(out, "⚠ 1 repo unavailable") {
+		t.Errorf("viewOverview missing the singular notice\n---\n%s", out)
+	}
+}
+
 func TestViewOverview_RoadmapFetchError_ShowsNoticeAndKeepsRankedTier(t *testing.T) {
 	m := initialModel(Config{})
 	m.screen = screenOverview

@@ -149,7 +149,7 @@ func TestBuild_PartialIssuesError_KeepsIssuesAndRecordsFailure(t *testing.T) {
 	if snap.IssuesSkipped != 2 {
 		t.Errorf("IssuesSkipped = %d, want 2", snap.IssuesSkipped)
 	}
-	want := "2 of 3 repos failed to list issues; first: github/o/b: no client configured"
+	want := "2 of 3 repos could not be listed; first: github/o/b: no client configured"
 	if snap.IssuesErr != want {
 		t.Errorf("IssuesErr = %q, want %q", snap.IssuesErr, want)
 	}

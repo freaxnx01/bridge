@@ -73,9 +73,10 @@ var navCmd = &cobra.Command{
 			},
 			IssueCacheDir: filepath.Join(cacheRoot(), "issues"),
 			Environment:   os.Getenv("BRIDGE_ENV"),
-			// nav stays on the process-env clientFor: remote.GitHubToken reads only
-			// per-owner direnv scopes, so moving it to the MCP resolver would drop
-			// the overview for users relying on GH_TOKEN.
+			// nav resolves from the process env alone: it runs in the user's shell,
+			// where the repo's direnv scope is already exported, so the per-owner
+			// direnv lookups bridge serve / bridge mcp serve chain in front (see
+			// overviewClientResolver) would only add a subprocess per owner.
 			BuildOverview: overviewBuilder(envForges, envResolver),
 		}
 		return nav.Run(cfg)
@@ -117,9 +118,10 @@ func ideasLabDir() string {
 // issues.go. Read-only lookup table.
 var envForges = map[string]bool{"github": true, "gitlab": true, "forgejo": true}
 
-// envResolver resolves a client from the process environment, for the nav TUI
-// overview. It returns a nil interface (not a typed nil) when no client is
-// configured, so callers' nil checks hold.
+// envResolver resolves a client from the process environment (GH_TOKEN,
+// GITLAB_TOKEN, FORGEJO_TOKEN and their BRIDGE_*_API bases). It returns a nil
+// interface (not a typed nil) when no client is configured, so callers' nil
+// checks hold.
 func envResolver(forgeName, _ string) imcp.ForgeReader {
 	c := clientFor(forgeName)
 	if c == nil {
@@ -128,42 +130,106 @@ func envResolver(forgeName, _ string) imcp.ForgeReader {
 	return c
 }
 
+// overviewClientResolver chains primary (the MCP tools' per-owner direnv
+// resolver) in front of envResolver: direnv wins wherever it has a target —
+// that is the #324 fix, since a bridge-mcp/bridge serve unit has no forge
+// tokens in its own environment — and the process env still covers what direnv
+// does not, namely GitLab repos and deployments configured purely through
+// environment variables.
+func overviewClientResolver(primary func(forgeName, owner string) imcp.ForgeReader) func(forgeName, owner string) imcp.ForgeReader {
+	return func(forgeName, owner string) imcp.ForgeReader {
+		if c := primary(forgeName, owner); c != nil {
+			return c
+		}
+		return envResolver(forgeName, owner)
+	}
+}
+
+// issueFetchTally records why repos are missing from an issue fetch. A repo
+// the resolver has no client for is a *configuration* gap (skipped), a repo
+// whose listing errored is a failure — only failures can abort the overview.
+type issueFetchTally struct {
+	listed       int    // repos a client listed successfully
+	failed       int    // listings that returned an error
+	unconfigured int    // repos on a served forge with no client configured
+	firstMissing string // first repo missing from the result, either cause
+	firstFailure string // first repo whose listing errored
+}
+
+// skip records a repo the resolver has no client for.
+func (t *issueFetchTally) skip(r core.Repo) {
+	t.unconfigured++
+	t.noteMissing(repoReason(r, "no client configured"))
+}
+
+// fail records a repo whose listing returned err.
+func (t *issueFetchTally) fail(r core.Repo, err error) {
+	t.failed++
+	reason := repoReason(r, err.Error())
+	t.noteMissing(reason)
+	if t.firstFailure == "" {
+		t.firstFailure = reason
+	}
+}
+
+func (t *issueFetchTally) noteMissing(reason string) {
+	if t.firstMissing == "" {
+		t.firstMissing = reason
+	}
+}
+
+// abortErr returns the error that must abort the build — every repo that had a
+// client failed to list, so the result is empty for a reason worth surfacing —
+// or nil when what did load is worth keeping. Unconfigured repos never abort:
+// an overview with no forge access at all still has its Inbox and Roadmap tiers.
+func (t issueFetchTally) abortErr() error {
+	attempted := t.listed + t.failed
+	if t.failed == 0 || t.failed < attempted {
+		return nil
+	}
+	return fmt.Errorf("all %d repos failed to list issues; first: %s", attempted, t.firstFailure)
+}
+
+// partialErr reports the repos missing from the result, or nil when none are.
+func (t issueFetchTally) partialErr() *overview.PartialIssuesError {
+	missing := t.failed + t.unconfigured
+	if missing == 0 {
+		return nil
+	}
+	return &overview.PartialIssuesError{Attempted: t.listed + missing, Failed: missing, First: t.firstMissing}
+}
+
+func repoReason(r core.Repo, reason string) string {
+	return r.Forge + "/" + r.Owner + "/" + r.Name + ": " + reason
+}
+
 // fetchAllOpenIssues pulls open issues for every repo whose forge the resolver
 // serves, adapting forge.Issue to overview.Issue. Repos on other forges are
-// skipped without counting as failures. A repo with no client or a failing
-// listing is a failure: if some attempted repos fail the issues that loaded
-// are returned with an *overview.PartialIssuesError, and if all of them fail a
-// plain error is returned so overview.Build aborts rather than reporting an
-// empty success.
+// skipped silently. Repos the resolver has no client for, and repos whose
+// listing fails, are reported with an *overview.PartialIssuesError alongside
+// the issues that did load, so overview.Build degrades. Only a fetch where
+// every repo that had a client failed returns a plain error, aborting the build
+// rather than reporting an empty success.
 func fetchAllOpenIssues(ctx context.Context, repos []core.Repo, forges map[string]bool, resolve func(forgeName, owner string) imcp.ForgeReader) ([]overview.Issue, error) {
 	var (
-		out       []overview.Issue
-		attempted int
-		failed    int
-		first     string
+		out   []overview.Issue
+		tally issueFetchTally
 	)
-	fail := func(r core.Repo, reason string) {
-		failed++
-		if first == "" {
-			first = r.Forge + "/" + r.Owner + "/" + r.Name + ": " + reason
-		}
-	}
-
 	for _, r := range repos {
 		if !forges[r.Forge] {
 			continue
 		}
-		attempted++
 		c := resolve(r.Forge, r.Owner)
 		if c == nil {
-			fail(r, "no client configured")
+			tally.skip(r)
 			continue
 		}
 		issues, err := c.ListOpenIssues(ctx, r.Owner, r.Name)
 		if err != nil {
-			fail(r, err.Error())
+			tally.fail(r, err)
 			continue
 		}
+		tally.listed++
 		for _, is := range issues {
 			out = append(out, overview.Issue{
 				Repo:    r.Owner + "/" + r.Name,
@@ -175,13 +241,11 @@ func fetchAllOpenIssues(ctx context.Context, repos []core.Repo, forges map[strin
 		}
 	}
 
-	switch {
-	case attempted == 0:
-		return nil, nil
-	case failed == attempted:
-		return nil, fmt.Errorf("all %d repos failed to list issues; first: %s", attempted, first)
-	case failed > 0:
-		return out, &overview.PartialIssuesError{Attempted: attempted, Failed: failed, First: first}
+	if err := tally.abortErr(); err != nil {
+		return nil, err
+	}
+	if partial := tally.partialErr(); partial != nil {
+		return out, partial
 	}
 	return out, nil
 }

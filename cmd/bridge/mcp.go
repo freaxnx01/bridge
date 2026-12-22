@@ -274,9 +274,12 @@ func buildMCPDeps() (imcp.Deps, error) {
 		return imcp.Deps{}, fmt.Errorf("open audit log: %w", err)
 	}
 
-	// One resolver for both surfaces: the overview resolves clients exactly as
-	// the tools do, so cross_forge_status cannot see a different forge set than
-	// list_issues.
+	// One resolver for both surfaces: the overview resolves clients with the
+	// same per-owner direnv tokens the tools do, so cross_forge_status cannot
+	// see a different forge set than list_issues. It aggregates over envForges
+	// through overviewClientResolver, whose process-env fallback covers the
+	// forges and deployments direnv scopes don't — without it, GitLab repos and
+	// env-configured servers would silently drop out of the overview.
 	resolver := newCachingClientResolver(clientForMCP(roots))
 
 	return imcp.Deps{
@@ -285,7 +288,7 @@ func buildMCPDeps() (imcp.Deps, error) {
 		DefaultOwners:    parseOwners(os.Getenv("BRIDGE_MCP_OWNERS")),
 		PathAllowlist:    parsePathAllowlist(firstNonEmpty(os.Getenv("BRIDGE_MCP_PUT_FILE_ALLOWLIST"), mcpPutFileAllowlist)),
 		ClientFor:        resolver,
-		BuildOverview:    overviewBuilder(mcpForges, resolver),
+		BuildOverview:    overviewBuilder(envForges, overviewClientResolver(resolver)),
 		Audit:            auditLogger,
 	}, nil
 }
@@ -372,10 +375,6 @@ type forgeTokenLookup struct {
 	github  func(roots []string, owner string) (string, bool)
 	forgejo func(roots []string) (string, bool)
 }
-
-// mcpForges are the forges clientForMCPWith can serve; it mirrors that
-// function's switch. Read-only lookup table.
-var mcpForges = map[string]bool{"github": true, "forgejo": true}
 
 // clientForMCP builds the Deps.ClientFor resolver: per-owner GitHub tokens and
 // the single Forgejo token come from their direnv scopes via internal/remote.

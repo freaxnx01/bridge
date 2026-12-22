@@ -124,18 +124,19 @@ type Snapshot struct {
 	IssuesSkipped int
 }
 
-// PartialIssuesError reports that some, but not all, attempted repos failed to
-// list their open issues. A FetchIssues callback returns it alongside the
-// issues that did load, and Build degrades instead of aborting.
+// PartialIssuesError reports that some repos' open issues are missing from a
+// fetch — the forge target had no client configured, or its listing failed. A
+// FetchIssues callback returns it alongside the issues that did load, and
+// Build degrades instead of aborting.
 type PartialIssuesError struct {
-	Attempted int    // repos the fetch tried to list
-	Failed    int    // repos that failed; always < Attempted
-	First     string // first failure, as "<forge>/<owner>/<name>: <reason>"
+	Attempted int    // repos the fetch considered
+	Failed    int    // repos whose issues are missing; never more than Attempted
+	First     string // first missing repo, as "<forge>/<owner>/<name>: <reason>"
 }
 
-// Error summarises the failure counts and the first failing repo.
+// Error summarises the counts and the first missing repo.
 func (e *PartialIssuesError) Error() string {
-	return fmt.Sprintf("%d of %d repos failed to list issues; first: %s", e.Failed, e.Attempted, e.First)
+	return fmt.Sprintf("%d of %d repos could not be listed; first: %s", e.Failed, e.Attempted, e.First)
 }
 
 // Build aggregates the environment's structured issues (ranked by W3 Score
