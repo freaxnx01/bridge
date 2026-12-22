@@ -431,7 +431,11 @@ func (c *Collector) refreshPreview(ctx context.Context, repos []RepoData) {
 
 // dispatchInputs is the snapshot as the dispatcher reads it. Only GitHub repos
 // go in: ai-implement runs on GitHub Actions, so there is no pipeline to
-// dispatch to elsewhere, and the CLI tick fetches the same set.
+// dispatch to elsewhere. It is not the set the CLI tick fetches: the snapshot
+// holds only in-scope repos, and PRs only for wired repos with a candidate,
+// while the tick reads the PRs of every discovered GitHub repo. So the
+// preview's global open-PR count can fall short of the tick's — an accepted
+// approximation, since fetching more would cost forge calls for hidden repos.
 func dispatchInputs(repos []RepoData) []dispatch.RepoInput {
 	out := make([]dispatch.RepoInput, 0, len(repos))
 	for _, rd := range repos {

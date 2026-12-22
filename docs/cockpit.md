@@ -173,6 +173,15 @@ re-read on every refresh, so config edits show without restarting `serve`.
   nightly count/cap, global open PRs/cap, paused, last tick, and each lane's mode
   and count. Same figures as `bridge dispatch status`.
 
+The **global open-PR gate is an approximation.** The preview counts open agent
+PRs only in the repos this cockpit collects them for: in-scope repos (see "Repo
+scope"), and among those only wired GitHub repos with a Ready or Held candidate.
+The real tick counts them in every discovered GitHub repo. So when agent PRs
+are open in a hidden repo, or in a repo with no candidate, the strip can show
+the gate open and a Ready badge `next` while the tick refuses with the global
+open-PR cap. Closing the gap would cost forge calls for hidden repos, which the
+scope exists to avoid.
+
 A failed preview shows under `errors` with source `dispatch`; the last good
 preview is kept.
 
