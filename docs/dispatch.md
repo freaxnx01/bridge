@@ -27,7 +27,7 @@ Each tick, dispatch reads open issues from every GitHub repo, applies eligibilit
 Autonomous dispatch and interactive work (spec writing, `/enrich`, issue triage) draw on the same 5-hour rolling Claude subscription quota. The usage-budget rung reserves headroom for the operator during the day so an unattended run can't eat the window needed for the next spec.
 
 It measures combined trailing-window consumption from two local sources:
-- **Interactive** — Claude Code transcripts under `~/.claude/projects/**/*.jsonl`, priced by a per-model rate table (four terms: input, output, cache read, cache write).
+- **Interactive** — Claude Code transcripts under `~/.claude/projects/**/*.jsonl`, priced by a per-model rate table (four terms: input, output, cache read, cache write). Rows are **deduplicated on `(message.id, requestId)`**: Claude Code writes one row per content block of an assistant message and every row repeats the same `message.usage`, so counting rows measures roughly twice the real spend. A row carrying neither id cannot be matched against anything and is counted as it stands. The cockpit's Stats view reads the same scanner, so the rung and the view report one number (#456).
 - **Pipeline** — a local ledger of runs `bridge dispatch` itself dispatched, each priced at a calibrated `mean_run_cost_usd`. It lives at `~/.cache/bridge/usage.json` and keeps **15 days** of runs: the rung sums only its trailing `window_hours`, but the cockpit's weekly usage view reads the previous weekly window, which reaches up to 14 days back.
 
 The rung runs **ahead of** the nightly/global/per-repo caps in `ApplyCaps` — it protects the operator, not the machine, so once the window is spent nothing else about a candidate matters. The projected cost of a candidate run accumulates within a single tick, so a tick with headroom for two runs cannot slip a third through.
@@ -446,8 +446,28 @@ The `usage` block configures the cockpit's Stats area only (see
 `window_budget_usd` and `mean_run_cost_usd` are empirical constants — there is no API reporting the subscription window's remaining headroom, so both are proxies that need pinning against real usage:
 
 1. Run for about a week without enabling the timer (or with it enabled and the rung watched closely).
-2. At a few points across a 5h window, compare `bridge dispatch status` against `/usage` in an interactive session, and adjust `window_budget_usd` so the rung's reported utilization tracks `/usage`.
+2. At a few points across a 5h window, compare `bridge dispatch status` against `/usage` in an interactive session, and adjust `window_budget_usd` so the rung's reported utilization tracks `/usage`. Since #456 that figure is deduplicated, so any reading noted before it — including the ones in `TODO.md` — is about 2x too high and is not comparable with one taken now.
 3. After a handful of real pipeline runs, compare their `**Cost:**` figures in the run-report comments against `mean_run_cost_usd` and adjust.
+
+### Deduplication changed the unit (#456)
+
+Until #456 the interactive half of the sum counted one transcript row per content block, each repeating the same `message.usage`. The number the rung compared against `window_budget_usd` was therefore not USD of real consumption but roughly twice it, and the constants below were never pinned against anything else.
+
+| | Before | After |
+|---|---|---|
+| Interactive sum for the same turns | raw, about 2.0x real | real |
+| `window_budget_usd` default | 12.0 | 12.0 (unchanged, never pinned) |
+| `daytime_cap` / `mean_run_cost_usd` default | 0.80 / 2.0 | unchanged |
+| Line the rung refuses at | $9.60 raw = about $4.8 real | $9.60 real |
+| Setting that restores the old trip point | n/a | `window_budget_usd` = 12.0 / 2.0 = **6.0** |
+
+**The measurement.** Over the trailing 5h, 24h and 14d of transcripts on the dev host the raw sum was **2.02, 2.00 and 2.01 times** the deduplicated one (#452 measured 1.93 over its own sample; the ratio moves with how tool-heavy the work was, because a tool-heavy turn is split across more content blocks). Over 14 days that was 18,296 usage rows for 9,501 unique `(message.id, requestId)` pairs.
+
+**The defaults do not move.** 12.0 was a placeholder that was never calibrated, so halving it to 6.0 would only preserve a trip point that was already arbitrary — and preserve the over-blocking this fixes. The honest statement is that the rung now refuses at about twice the real spend it used to, which is what the reserve was always meant to express. An operator who wants the old behaviour back verbatim sets `window_budget_usd` to 6.0. Pinning the real value still needs a human reading `/usage`, as in the procedure above.
+
+`mean_run_cost_usd` is unaffected: the pipeline half comes from the ledger, which books one entry per dispatched run and never double-counted.
+
+**Nothing changes until the rung is switched on.** The live `dispatch.json` runs with `budget_rung: false`, so this shifts no gate today (#401).
 
 ## Known approximations
 

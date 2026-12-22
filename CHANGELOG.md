@@ -19,9 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `usage.weekly_budget_usd` set, the page names the day the pace reaches it and
   warns when that is before the reset. Served by the open, read-only
   `GET /api/usage/weekly`, memoized for 60s behind a per-file transcript cache.
-  Turns are deduplicated on `(message.id, requestId)`, which the dispatch budget
-  rung deliberately still does not do — changing what a spend gate measures is a
-  separate decision, so the two figures disagree by roughly 2x. Everything is
+  Turns are deduplicated on `(message.id, requestId)`; the dispatch budget rung
+  reads the same scanner since #456, so the two report one number. Everything is
   labelled "this host only" and "API-equivalent", never as the subscription's
   quota, whose weighting Anthropic does not publish. (#452)
 
@@ -168,6 +167,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `bridge dispatch`: the **usage-budget rung no longer counts one API call once
+  per content block**. Claude Code writes a transcript row per content block of
+  an assistant message, each repeating the same `message.usage`, so the rung's
+  interactive sum measured about **twice** the real spend and blocked daytime
+  dispatch at roughly half the configured line. It now reads the same
+  deduplicating scanner the cockpit's Stats area uses — keyed on
+  `(message.id, requestId)`, with id-less rows counted as they stand — so rung
+  and Stats report one number. The defaults (`window_budget_usd` 12.0,
+  `daytime_cap` 0.80) are unchanged placeholders, which moves the line the rung
+  refuses at from about $4.8 of real spend to $9.60; `window_budget_usd: 6.0`
+  restores the old trip point. See "Deduplication changed the unit" in
+  `docs/dispatch.md`. (#456)
 - `bridge dispatch`: the global and per-repo WIP caps count only open PRs
   opened by a trusted pipeline identity (`BRIDGE_PIPELINE_BOTS`). Hand-written
   PRs that close an issue no longer block the autonomous lane at `repo at WIP`.

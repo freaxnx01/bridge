@@ -25,8 +25,8 @@ const subagentDir = "subagents"
 var usageMarker = []byte(`"usage"`)
 
 // Entry is one deduplicated assistant turn with everything the weekly usage
-// report breaks down by. It is deliberately separate from Turn: Turn feeds the
-// dispatch budget rung, whose measurement must not change.
+// report breaks down by. It is also what the dispatch budget rung measures, so
+// rung and report price the same turns.
 type Entry struct {
 	At         time.Time
 	Model      string
