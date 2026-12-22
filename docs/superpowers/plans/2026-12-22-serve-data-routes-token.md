@@ -106,7 +106,24 @@ func TestAPIRoutes_DataRoutesNeedTheToken(t *testing.T) {
 }
 ```
 
-`fakeAPIRoutes()` returns an `apiRoutes` with `okHandler()` for every `http.Handler` field except `Tools: imcp.RESTHandler(imcp.Deps{})` (never send it a bearer-authorised `read_file` with real effect: empty `Deps` may fail, which the assertion allows only as a non-401/403/503 status; if it panics, give `Tools` `okHandler()` for the bearer cases), `Inbox` with non-nil `Inbox` and `Detail` funcs returning zero values, `Diff: diffNoop()`, and `Usage` built as in `TestUsageRoutes_MountedAndOpen`.
+`fakeAPIRoutes()` returns an `apiRoutes` with `okHandler()` for every `http.Handler` field (`Tools` included), `Inbox` with non-nil `Inbox` and `Detail` funcs returning zero values, `Diff: diffNoop()`, and `Usage` built as in `TestUsageRoutes_MountedAndOpen`.
+
+The issue's acceptance test drives the real REST handler:
+
+```go
+// #518: the tool route must refuse before any tool is looked up.
+func TestAPIRoutes_CrossForgeStatusWithoutToken_503(t *testing.T) {
+	r := fakeAPIRoutes()
+	r.Tools = imcp.RESTHandler(imcp.Deps{})
+	mux := http.NewServeMux()
+	registerAPIRoutes(mux, r, "", testAllowlist())
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/tools/cross_forge_status", strings.NewReader("{}")))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503 (%s)", w.Code, w.Body)
+	}
+}
+```
 
 - [ ] **Step 2: Run** `go test ./cmd/bridge/ -run TestAPIRoutes_DataRoutesNeedTheToken`. Expected: build failure, `registerAPIRoutes` undefined.
 
@@ -147,7 +164,7 @@ describe('authedRead', () => {
     expect(f.mock.calls[0][1].headers.Authorization).toBe('Bearer tok')
   })
 
-  it('without a token it asks nothing and says one is needed', async () => {
+  it('without a token it does not prompt and says one is needed', async () => {
     answers(401, { error: 'unauthorized' })
     await expect(authedRead('/api/inbox')).rejects.toMatchObject({ status: 401, message: TOKEN_NEEDED })
     expect(get(tokenPrompt)).toBeNull()
