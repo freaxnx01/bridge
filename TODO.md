@@ -31,6 +31,11 @@ two post-review design amendments).
       at the same moment and compare against `bridge dispatch status`, since
       `/usage` is TUI-only and cannot be scripted. If one HITL session alone
       exceeds the 80% line, `window_budget_usd` is set too low.
+      **Readings taken before #456 are about 2x inflated** — the rung counted
+      one transcript row per content block, so the `$13.06` above was about
+      `$6.5` real. Recalibrate against `/usage` using the deduplicated figure;
+      the defaults stayed at 12.00 / 0.80 (see "Deduplication changed the
+      unit" in `docs/dispatch.md`).
 - [ ] **Decide whether the rung is too tight for a working day** — a single
       long session hit 136% of the limit, which would block daytime dispatch
       outright. That may be correct (the operator *is* using the window) or may

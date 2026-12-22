@@ -227,9 +227,8 @@ quota**. Read the proportions and the burn rate, not the dollars.
 - **Turns are deduplicated** on `(message.id, requestId)` across all files.
   Claude Code writes one row per content block of an assistant message, each
   repeating the same `message.usage`, so counting rows roughly doubles the cost.
-  The dispatch budget rung does **not** deduplicate, so its figures are about
-  twice these for the same turns. That is deliberate: changing what a spend gate
-  measures is a separate decision.
+  The dispatch budget rung reads the same scanner (#456), so its interactive
+  figure and this one are the same number for the same turns.
 - Subagent transcripts (`<session>/subagents/*.jsonl`, and rows with
   `isSidechain`) are included, and roll up into their parent session.
 
