@@ -118,7 +118,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case cloneDoneMsg:
 		if msg.err != nil {
-			m.status = "clone failed: " + msg.err.Error()
+			m.setStatusError("clone failed: " + msg.err.Error())
 			return m, nil
 		}
 		return m.enterDash(msg.repo)
@@ -127,7 +127,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.modal != nil {
 				m.modal.err = worktreeErrMessage(msg.err)
 			} else {
-				m.status = "worktree create failed: " + msg.err.Error()
+				m.setStatusError("worktree create failed: " + msg.err.Error())
 			}
 			return m, nil
 		}
@@ -149,11 +149,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// only place a launch failure can surface: Update built the plan long
 		// before it executed, so nothing was returned to report there.
 		if msg.err != nil {
-			m.status = msg.err.Error()
+			m.setStatusError(msg.err.Error())
 		} else {
 			// Clear any earlier failure: a retry that succeeded must not leave
 			// the previous error sitting on screen contradicting it.
-			m.status = "ready"
+			m.clearStatus()
 		}
 		// Refresh the screen we're on.
 		if m.screen == screenDash {
@@ -206,7 +206,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case overviewErrMsg:
 		m.overviewState = loadErr
-		m.status = "overview unavailable: " + msg.err.Error()
+		m.setStatusError("overview unavailable: " + msg.err.Error())
 		return m, nil
 	case agentsMsg:
 		m.agents = msg.rows
@@ -220,7 +220,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.agentsState = loadErr
 		m.agentsUnavailable = msg.unavailable
 		if !msg.unavailable && msg.err != nil {
-			m.status = "agents unavailable: " + msg.err.Error()
+			m.setStatusError("agents unavailable: " + msg.err.Error())
 		}
 		return m, nil
 
@@ -232,8 +232,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// selection moves included. This runs before the handlers so a notice the
 		// key itself produces (overview enter, "cloning …", a launch error) is set
 		// afterwards and survives until the next key. The key is not swallowed.
-		// Severity-aware clearing is #287.
-		m.status = "ready"
+		// The severity goes with it: #287 added the kind so an error reads as
+		// an error, not so it outlives the keypress — a notice kept until it is
+		// acknowledged is still not implemented.
+		m.clearStatus()
 		if m.screen == screenOverview {
 			if msg.String() == "q" || msg.String() == "ctrl+c" {
 				return m, tea.Quit
@@ -508,7 +510,7 @@ func (m Model) updatePicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				if sl := m.sessions[m.sessionSel].slotID; sl != "" {
 					plan, err := m.cfg.Backend.Attach(sl)
 					if err != nil {
-						m.status = err.Error()
+						m.setStatusError(err.Error())
 						return m, nil
 					}
 					return m, runPlanCmd(plan)
@@ -837,7 +839,7 @@ func scrollByKey(msg tea.KeyMsg, scroll, total, page int) int {
 // launches a session in it, labelled "#<num> [<short title>]".
 func (m Model) launchIssue(ir issueRow) (tea.Model, tea.Cmd) {
 	wt, label := issueWorktreeName(ir.number, ir.title)
-	m.status = fmt.Sprintf("creating worktree for #%d…", ir.number)
+	m.setStatusInfo(fmt.Sprintf("creating worktree for #%d…", ir.number))
 	return m, createWorktreeCmd(m.repo, wt, label)
 }
 
@@ -918,7 +920,7 @@ func (m Model) enterDash(repo core.Repo) (tea.Model, tea.Cmd) {
 	m.ideasScroll = 0
 	m.todosScroll = 0
 	m.notesState = loadPending
-	m.status = "ready"
+	m.clearStatus()
 	cmds := []tea.Cmd{loadDashRowsCmd(m.cfg.Backend, repo, m.cfg.SlotsPath), loadNotesCmd(repo.Path)}
 	if c := m.repoIssuesCmd(repo); c != nil {
 		m.issuesState = loadPending
@@ -986,7 +988,7 @@ func (m Model) launchArgvFor(row dashRow) ([]string, error) {
 func (m Model) launchRow(row dashRow) (tea.Model, tea.Cmd) {
 	plan, slot, agent, err := m.launchPlan(row)
 	if err != nil {
-		m.status = err.Error()
+		m.setStatusError(err.Error())
 		return m, nil
 	}
 	exe := runPlanCmd(plan)
@@ -1084,7 +1086,7 @@ func runPlanCmd(plan launcher.Plan) tea.Cmd {
 // openRepoRow opens a picker row: clone a remote row, else enter its dashboard.
 func (m Model) openRepoRow(row repoRow) (tea.Model, tea.Cmd) {
 	if row.remote != nil {
-		m.status = "cloning " + row.label + "…"
+		m.setStatusInfo("cloning " + row.label + "…")
 		return m, cloneCmd(m.cfg.Clone, *row.remote)
 	}
 	return m.enterDash(row.repo)
