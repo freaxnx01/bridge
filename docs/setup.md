@@ -171,7 +171,7 @@ Supported forges:
 | Forge | Env var(s) |
 |---|---|
 | GitHub | `GH_TOKEN` (or `GITHUB_TOKEN`) |
-| Forgejo | `FORGEJO_TOKEN` |
+| Forgejo | `FORGEJO_TOKEN` + `BRIDGE_FORGEJO_API` (**required** — there is no default host) |
 | GitLab | `GITLAB_TOKEN` |
 | Azure DevOps | `AZURE_DEVOPS_ORG_URL` + `AZURE_DEVOPS_EXT_PAT` (or `ADO_PAT`) |
 

@@ -15,7 +15,7 @@ A repo picker and agent-session launcher. Walks `~/repos/`, presents an fzf pick
 └── git-forgejo/<repo>/
 ```
 
-Each forge directory has an `.envrc` (loaded by direnv) that exports the appropriate token: `GH_TOKEN`, `GITLAB_TOKEN`, `FORGEJO_TOKEN`. Discovery is purely path-pattern based — no sidecar config.
+Each forge directory has an `.envrc` (loaded by direnv) that exports the appropriate token: `GH_TOKEN`, `GITLAB_TOKEN`, `FORGEJO_TOKEN`. The Forgejo scope must also export `BRIDGE_FORGEJO_API` (the instance's base URL) — it has no default, and bridge refuses the call rather than send the token to a host you did not configure. Discovery is purely path-pattern based — no sidecar config.
 
 | Path pattern | Forge | Owner | Visibility |
 |---|---|---|---|
