@@ -58,6 +58,24 @@ func Refresh(ctx context.Context, roots []string, cachePath, metaPath string) ([
 	// Best-effort cache writes: callers already have the fresh repos in `all`;
 	// a write failure must not fail the refresh.
 	_ = forge.WriteRepoCache(cachePath, forge.RepoCache{UpdatedAt: time.Now(), Repos: all})
+	writeRepoMeta(metaPath, roots, all, time.Now())
+	return all, firstErr
+}
+
+// writeRepoMeta rebuilds the metadata cache from the refs this round fetched.
+// Best-effort for the same reason as the repo cache above: the caller already
+// holds the fresh repos, so a cache that cannot be locked, built or written
+// must not fail the refresh.
+func writeRepoMeta(metaPath string, roots []string, refs []forge.RepoRef, now time.Time) {
+	// Serializes against a concurrent clone-time UpsertRepoMeta — nav can have
+	// a clone callback and a refresh in flight at once, and both rewrite the
+	// whole file.
+	lock, err := core.LockRepoMeta(metaPath)
+	if err != nil {
+		return
+	}
+	defer func() { _ = lock.Release() }() // best-effort unlock on exit
+
 	// An unreadable meta cache is not an error here: existing only supplies
 	// fallbacks for repos this round could not reach, so a nil map degrades to
 	// "no fallbacks available" rather than losing the refresh.
@@ -72,11 +90,10 @@ func Refresh(ctx context.Context, roots []string, cachePath, metaPath string) ([
 	// stays global — returns (nil, nil) and yields an empty map with no error.
 	// Writing that would truncate the whole cache to {}. An empty map is only
 	// safe to write when there was nothing to lose.
-	meta, err := buildRepoMeta(roots, all, existing, time.Now())
+	meta, err := buildRepoMeta(roots, refs, existing, now)
 	if err == nil && (len(meta) > 0 || len(existing) == 0) {
 		_ = core.SaveRepoMeta(metaPath, meta)
 	}
-	return all, firstErr
 }
 
 // refIdentity is the case-insensitive forge+owner+name identity used to pair a
@@ -117,7 +134,11 @@ func buildRepoMeta(roots []string, refs []forge.RepoRef, existing map[string]cor
 				}
 				continue
 			}
-			out[key] = mergeRefIntoMeta(prev, ref, now)
+			entry := mergeRefIntoMeta(prev, ref, now)
+			// Only a full refresh stamps refreshed_at — it is what `bridge
+			// doctor` measures the whole cache's age with.
+			entry.RefreshedAt = now.Unix()
+			out[key] = entry
 		}
 	}
 	return out, nil
@@ -134,6 +155,9 @@ func mergeRefIntoMeta(prev core.RepoMeta, ref forge.RepoRef, now time.Time) core
 		DefaultBranch: ref.DefaultBranch,
 		RemoteURL:     ref.SSHURL,
 		FetchedAt:     now.Unix(),
+		// refreshed_at describes the cache, not this entry: it is carried over
+		// untouched so a clone-time upsert cannot claim a full refresh.
+		RefreshedAt: prev.RefreshedAt,
 	}
 	if merged.Description == "" {
 		merged.Description = prev.Description
@@ -148,6 +172,33 @@ func mergeRefIntoMeta(prev core.RepoMeta, ref forge.RepoRef, now time.Time) core
 		merged.RemoteURL = prev.RemoteURL
 	}
 	return merged
+}
+
+// UpsertRepoMeta merges ref into the repo-meta.json entry for the clone at
+// repoPath and writes the file back, leaving every other entry untouched.
+// Used right after a clone, when the ref that discovered the repo is in hand,
+// so a new clone is keyword-searchable before the next full refresh.
+//
+// An unreadable cache is returned as an error and not written: saving a
+// one-entry map over it would drop every other repo's metadata. The whole
+// read-modify-write runs under the cache lock, so a concurrent clone or
+// refresh cannot overwrite the entry with its own view of the file.
+func UpsertRepoMeta(metaPath string, roots []string, repoPath string, ref forge.RepoRef, now time.Time) error {
+	lock, err := core.LockRepoMeta(metaPath)
+	if err != nil {
+		return fmt.Errorf("lock repo meta %s: %w", metaPath, err)
+	}
+	defer func() { _ = lock.Release() }() // best-effort unlock on exit
+	meta, err := core.LoadRepoMeta(metaPath)
+	if err != nil {
+		return fmt.Errorf("load repo meta %s: %w", metaPath, err)
+	}
+	key := core.RepoMetaKey(roots, repoPath)
+	meta[key] = mergeRefIntoMeta(meta[key], ref, now)
+	if err := core.SaveRepoMeta(metaPath, meta); err != nil {
+		return fmt.Errorf("save repo meta %s: %w", metaPath, err)
+	}
+	return nil
 }
 
 // discoverRemoteTargets walks the well-known repos-root layout patterns and

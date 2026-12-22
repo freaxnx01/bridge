@@ -2,11 +2,13 @@ package remote
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -286,6 +288,9 @@ func TestBuildRepoMeta_MatchesRefsToClonesCaseInsensitively(t *testing.T) {
 	if entry.FetchedAt != now.Unix() {
 		t.Errorf("FetchedAt = %d, want %d", entry.FetchedAt, now.Unix())
 	}
+	if entry.RefreshedAt != now.Unix() {
+		t.Errorf("RefreshedAt = %d, want %d — a full refresh stamps it", entry.RefreshedAt, now.Unix())
+	}
 }
 
 func TestBuildRepoMeta_UnmatchedCloneKeepsExistingEntry(t *testing.T) {
@@ -543,5 +548,171 @@ func TestRefresh_NoClonesAndNoExistingMeta_WritesEmptyFile(t *testing.T) {
 	}
 	if _, err := os.Stat(metaPath); err != nil {
 		t.Errorf("first write must still happen with no prior cache: %v", err)
+	}
+}
+
+func TestUpsertRepoMeta_AddsEntryAndKeepsOthers(t *testing.T) {
+	root := t.TempDir()
+	clone := mustMkRepo(t, root, "github/acme/public/newrepo")
+	metaPath := filepath.Join(t.TempDir(), "repo-meta.json")
+	other := core.RepoMeta{Description: "keep me", Topics: []string{"x"}, FetchedAt: 42}
+	if err := core.SaveRepoMeta(metaPath, map[string]core.RepoMeta{"github/acme/public/other": other}); err != nil {
+		t.Fatal(err)
+	}
+	ref := forge.RepoRef{Forge: "github", Owner: "acme", Name: "newrepo",
+		Description: "a monopoly game", Topics: []string{"monopoly"},
+		DefaultBranch: "main", SSHURL: "git@github.com:acme/newrepo.git"}
+	now := time.Unix(1_800_000_000, 0)
+
+	if err := UpsertRepoMeta(metaPath, []string{root}, clone, ref, now); err != nil {
+		t.Fatalf("UpsertRepoMeta: %v", err)
+	}
+
+	meta, err := core.LoadRepoMeta(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := meta["github/acme/public/newrepo"]
+	if got.Description != "a monopoly game" || len(got.Topics) != 1 || got.Topics[0] != "monopoly" {
+		t.Errorf("new entry = %+v", got)
+	}
+	if got.DefaultBranch != "main" || got.RemoteURL != "git@github.com:acme/newrepo.git" || got.FetchedAt != now.Unix() {
+		t.Errorf("new entry = %+v", got)
+	}
+	kept := meta["github/acme/public/other"]
+	if kept.Description != "keep me" || kept.FetchedAt != 42 || len(kept.Topics) != 1 {
+		t.Errorf("untouched entry changed: %+v", kept)
+	}
+}
+
+func TestUpsertRepoMeta_MissingFile_CreatesIt(t *testing.T) {
+	root := t.TempDir()
+	clone := mustMkRepo(t, root, "github/acme/public/newrepo")
+	metaPath := filepath.Join(t.TempDir(), "repo-meta.json")
+	ref := forge.RepoRef{Forge: "github", Owner: "acme", Name: "newrepo", DefaultBranch: "main"}
+
+	if err := UpsertRepoMeta(metaPath, []string{root}, clone, ref, time.Unix(1, 0)); err != nil {
+		t.Fatalf("UpsertRepoMeta: %v", err)
+	}
+	meta, err := core.LoadRepoMeta(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta["github/acme/public/newrepo"].DefaultBranch != "main" {
+		t.Errorf("meta = %+v", meta)
+	}
+}
+
+func TestUpsertRepoMeta_CorruptFile_ReturnsErrorAndLeavesFile(t *testing.T) {
+	root := t.TempDir()
+	clone := mustMkRepo(t, root, "github/acme/public/newrepo")
+	metaPath := filepath.Join(t.TempDir(), "repo-meta.json")
+	corrupt := []byte("{not json")
+	if err := os.WriteFile(metaPath, corrupt, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	err := UpsertRepoMeta(metaPath, []string{root}, clone, forge.RepoRef{Name: "newrepo"}, time.Unix(1, 0))
+	if err == nil {
+		t.Fatal("want an error for an unreadable cache")
+	}
+	b, rerr := os.ReadFile(metaPath)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	if string(b) != string(corrupt) {
+		t.Errorf("corrupt cache was overwritten: %q", b)
+	}
+}
+
+func TestUpsertRepoMeta_RefWithoutTopics_KeepsCachedTopics(t *testing.T) {
+	root := t.TempDir()
+	clone := mustMkRepo(t, root, "git-forgejo/newrepo")
+	metaPath := filepath.Join(t.TempDir(), "repo-meta.json")
+	if err := core.SaveRepoMeta(metaPath, map[string]core.RepoMeta{
+		"git-forgejo/newrepo": {Topics: []string{"cached"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := UpsertRepoMeta(metaPath, []string{root}, clone, forge.RepoRef{Name: "newrepo", DefaultBranch: "main"}, time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := core.LoadRepoMeta(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := meta["git-forgejo/newrepo"].Topics; len(got) != 1 || got[0] != "cached" {
+		t.Errorf("Topics = %v, want [cached] (mergeRefIntoMeta keeps cached fields)", got)
+	}
+}
+
+func TestUpsertRepoMeta_DoesNotStampRefreshedAt(t *testing.T) {
+	root := t.TempDir()
+	fresh := mustMkRepo(t, root, "github/acme/public/newrepo")
+	known := mustMkRepo(t, root, "github/acme/public/known")
+	metaPath := filepath.Join(t.TempDir(), "repo-meta.json")
+	if err := core.SaveRepoMeta(metaPath, map[string]core.RepoMeta{
+		"github/acme/public/known": {Description: "refreshed long ago", FetchedAt: 10, RefreshedAt: 10},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_800_000_000, 0)
+
+	for _, clone := range []string{fresh, known} {
+		ref := forge.RepoRef{Forge: "github", Owner: "acme", Name: filepath.Base(clone), DefaultBranch: "main"}
+		if err := UpsertRepoMeta(metaPath, []string{root}, clone, ref, now); err != nil {
+			t.Fatalf("UpsertRepoMeta %s: %v", clone, err)
+		}
+	}
+
+	meta, err := core.LoadRepoMeta(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := meta["github/acme/public/newrepo"]; got.RefreshedAt != 0 || got.FetchedAt != now.Unix() {
+		t.Errorf("new entry = %+v, want fetched_at stamped and refreshed_at left at 0", got)
+	}
+	// Carried over, not re-stamped: one clone must not make `bridge doctor`
+	// call a cache that has not been refreshed in weeks fresh (#281).
+	if got := meta["github/acme/public/known"]; got.RefreshedAt != 10 {
+		t.Errorf("RefreshedAt = %d, want the cached 10", got.RefreshedAt)
+	}
+	if _, ok := core.NewestRepoMetaRefresh(meta); !ok {
+		t.Fatal("the cached refresh stamp disappeared")
+	}
+	if newest, _ := core.NewestRepoMetaRefresh(meta); newest.Unix() != 10 {
+		t.Errorf("cache age = %d, want the last full refresh at 10", newest.Unix())
+	}
+}
+
+func TestUpsertRepoMeta_ConcurrentUpserts_KeepEveryEntry(t *testing.T) {
+	root := t.TempDir()
+	metaPath := filepath.Join(t.TempDir(), "repo-meta.json")
+	const clones = 8
+	var wg sync.WaitGroup
+	for i := 0; i < clones; i++ {
+		name := fmt.Sprintf("repo%d", i)
+		clone := mustMkRepo(t, root, "github/acme/public/"+name)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ref := forge.RepoRef{Forge: "github", Owner: "acme", Name: name, DefaultBranch: "main"}
+			if err := UpsertRepoMeta(metaPath, []string{root}, clone, ref, time.Unix(1, 0)); err != nil {
+				t.Errorf("UpsertRepoMeta %s: %v", name, err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	meta, err := core.LoadRepoMeta(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < clones; i++ {
+		key := fmt.Sprintf("github/acme/public/repo%d", i)
+		if meta[key].DefaultBranch != "main" {
+			t.Errorf("entry %s lost to a concurrent upsert: %+v", key, meta)
+		}
 	}
 }
