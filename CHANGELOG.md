@@ -215,6 +215,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Cockpit: hiding a repo by scope **no longer drops the sessions of a same-named
+  repo on another forge**. The board matched hidden repos by `owner/name` alone,
+  so hiding `github:o/foo` also removed the sessions of an in-scope `ado:o/foo`.
+  (#530)
 - `bridge dispatch`: a **dispatched run that has not opened its PR yet now holds
   a WIP slot**. The caps counted only open agent PRs, so an issue dispatched on
   an earlier tick whose run was still implementing left its slot looking free
