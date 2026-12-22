@@ -121,6 +121,10 @@ func Load(filePath string) (Scope, error) {
 // Reloader re-reads the scope file on every call so an edit applies while
 // serve runs. A failed read keeps the last good scope — the zero scope before
 // the first success, so a typo on a fresh host hides nothing.
+//
+// Call Current once per collect or per request and judge every repo against
+// the Scope it returns: a call per repo is a file read per repo, and it lets
+// one response answer half against the old scope and half against the new.
 type Reloader struct {
 	Path string
 	Log  *slog.Logger // nil means slog.Default()
@@ -151,14 +155,6 @@ func (r *Reloader) Current() (Scope, error) {
 	}
 	r.last = s
 	return s, nil
-}
-
-// Allows reports whether the repo is in the scope in force. The read error is
-// not returned: Current has already logged it and answered with the last good
-// scope, and the collector is the one place that shows it to the operator.
-func (r *Reloader) Allows(forgeName, owner, name string) bool {
-	s, _ := r.Current()
-	return s.Allows(forgeName, owner, name)
 }
 
 func (r *Reloader) log() *slog.Logger {

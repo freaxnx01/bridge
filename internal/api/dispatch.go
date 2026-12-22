@@ -26,10 +26,15 @@ const (
 type DispatchHandler struct {
 	Ticks func(since time.Time) ([]dispatch.JournalRecord, error)
 	Now   func() time.Time // nil means time.Now
-	// InScope reports whether a repo belongs to this serve instance. Nil puts
-	// every repo in scope. The journal records an owner and a repo but no
-	// forge, and the dispatcher is GitHub-only, so that pair is the whole key.
-	InScope func(owner, name string) bool
+	// Scope resolves this instance's repo scope into the predicate reporting
+	// whether a repo belongs to it. Nil puts every repo in scope. The journal
+	// records an owner and a repo but no forge, and the dispatcher is
+	// GitHub-only, so that pair is the whole key.
+	//
+	// It is called once per request, not once per decision: a month of journal
+	// holds a few thousand decisions, and one response has to judge all of
+	// them against the same scope even if the file is edited mid-request.
+	Scope func() func(owner, name string) bool
 }
 
 // historyResponse is the history plus how many entries the scope hid, which
@@ -109,15 +114,16 @@ func (h *DispatchHandler) tick(w http.ResponseWriter, r *http.Request, rawAt str
 // revealed, so the note stays there to toggle back with. The records the
 // journal reader returned are never written through.
 func (h *DispatchHandler) scoped(recs []dispatch.JournalRecord, reveal bool) ([]dispatch.JournalRecord, int) {
-	if h.InScope == nil {
+	if h.Scope == nil {
 		return recs, 0
 	}
+	inScope := h.Scope()
 	hidden := map[string]bool{}
 	out := make([]dispatch.JournalRecord, 0, len(recs))
 	for _, rec := range recs {
 		kept := make([]dispatch.JournalDecision, 0, len(rec.Decisions))
 		for _, d := range rec.Decisions {
-			if h.InScope(d.Owner, d.Repo) {
+			if inScope(d.Owner, d.Repo) {
 				kept = append(kept, d)
 				continue
 			}
@@ -127,9 +133,28 @@ func (h *DispatchHandler) scoped(recs []dispatch.JournalRecord, reveal bool) ([]
 			}
 		}
 		rec.Decisions = kept
+		rec.Repos = scopedRepoNames(rec.Repos, inScope, reveal)
 		out = append(out, rec)
 	}
 	return out, len(hidden)
+}
+
+// scopedRepoNames drops the hidden repos from a record's "owner/name" scan
+// list. The list is the record's own field, so without this a tick that
+// scanned a hidden repo would still name it in the response that suppressed
+// its decisions.
+func scopedRepoNames(repos []string, inScope func(owner, name string) bool, reveal bool) []string {
+	if reveal || len(repos) == 0 {
+		return repos
+	}
+	kept := make([]string, 0, len(repos))
+	for _, full := range repos {
+		owner, name, ok := strings.Cut(full, "/")
+		if !ok || inScope(owner, name) {
+			kept = append(kept, full)
+		}
+	}
+	return kept
 }
 
 // revealAll reports whether ?scope=all was asked for: the Dispatcher's toggle

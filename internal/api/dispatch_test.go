@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -194,6 +195,7 @@ func getJSON(t *testing.T, h http.Handler, path string, out any) {
 func scopeRecords(at time.Time) []dispatch.JournalRecord {
 	return []dispatch.JournalRecord{{
 		At: at, Trigger: dispatch.TriggerTimer, Outcome: "decided",
+		Repos: []string{"freaxnx01/bridge", "freaxnx01/game"},
 		Decisions: []dispatch.JournalDecision{
 			{Owner: "freaxnx01", Repo: "bridge", Issue: 1, Decision: "would_dispatch"},
 			{Owner: "freaxnx01", Repo: "game", Issue: 2, Decision: "skipped"},
@@ -202,20 +204,23 @@ func scopeRecords(at time.Time) []dispatch.JournalRecord {
 	}}
 }
 
-func scopeHandler(at time.Time, inScope func(owner, name string) bool) *DispatchHandler {
+func scopeHandler(at time.Time, resolve func() func(owner, name string) bool) *DispatchHandler {
 	recs := scopeRecords(at)
 	return &DispatchHandler{
-		Ticks:   func(time.Time) ([]dispatch.JournalRecord, error) { return recs, nil },
-		Now:     func() time.Time { return at.Add(time.Hour) },
-		InScope: inScope,
+		Ticks: func(time.Time) ([]dispatch.JournalRecord, error) { return recs, nil },
+		Now:   func() time.Time { return at.Add(time.Hour) },
+		Scope: resolve,
 	}
 }
 
-func onlyBridge(_, name string) bool { return name == "bridge" }
+// bridgeOnly resolves to the scope that hides every repo but bridge.
+func bridgeOnly() func(owner, name string) bool {
+	return func(_, name string) bool { return name == "bridge" }
+}
 
 func TestDispatchHistory_OutOfScope_FilteredAndCounted(t *testing.T) {
 	at := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
-	h := scopeHandler(at, onlyBridge)
+	h := scopeHandler(at, bridgeOnly)
 	var got struct {
 		Summary     []dispatchrun.IssueSummary `json:"summary"`
 		Ticks       []dispatchrun.TickHeader   `json:"ticks"`
@@ -240,7 +245,7 @@ func TestDispatchHistory_OutOfScope_FilteredAndCounted(t *testing.T) {
 
 func TestDispatchTick_OutOfScope_DecisionsFiltered(t *testing.T) {
 	at := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
-	h := scopeHandler(at, onlyBridge)
+	h := scopeHandler(at, bridgeOnly)
 	path := "/api/dispatch/ticks/" + url.PathEscape(at.Format(time.RFC3339))
 	var got struct {
 		Decisions   []dispatch.JournalDecision `json:"decisions"`
@@ -260,7 +265,48 @@ func TestDispatchTick_OutOfScope_DecisionsFiltered(t *testing.T) {
 	}
 }
 
-func TestDispatchHistory_NilInScope_Unfiltered(t *testing.T) {
+// The record's own repo list names every repo the tick scanned, so it has to
+// be scoped like the decisions are — otherwise the response suppresses a
+// hidden repo's decisions while still printing its name.
+func TestDispatchTick_OutOfScope_RepoListFiltered(t *testing.T) {
+	at := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	h := scopeHandler(at, bridgeOnly)
+	path := "/api/dispatch/ticks/" + url.PathEscape(at.Format(time.RFC3339))
+	var got struct {
+		Repos []string `json:"repos"`
+	}
+
+	getJSON(t, h, path, &got)
+
+	if !slices.Equal(got.Repos, []string{"freaxnx01/bridge"}) {
+		t.Fatalf("repos = %v, want the in-scope one alone", got.Repos)
+	}
+
+	getJSON(t, h, path+"?scope=all", &got)
+
+	if len(got.Repos) != 2 {
+		t.Errorf("scope=all: repos = %v, want both", got.Repos)
+	}
+}
+
+// One scope resolution per request, not one per decision: a month of journal
+// holds a few thousand of them, and resolving means reading the scope file.
+func TestDispatchHistory_ResolvesTheScopeOncePerRequest(t *testing.T) {
+	at := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	resolved := 0
+	h := scopeHandler(at, func() func(owner, name string) bool {
+		resolved++
+		return bridgeOnly()
+	})
+
+	get(t, h, "/api/dispatch/history")
+
+	if resolved != 1 {
+		t.Fatalf("scope resolved %d times for one request, want 1", resolved)
+	}
+}
+
+func TestDispatchHistory_NilScope_Unfiltered(t *testing.T) {
 	at := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
 	var got struct {
 		Summary     []dispatchrun.IssueSummary `json:"summary"`
@@ -280,9 +326,9 @@ func TestDispatchHistory_Scoping_LeavesTheRecordsIntact(t *testing.T) {
 	at := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
 	recs := scopeRecords(at)
 	h := &DispatchHandler{
-		Ticks:   func(time.Time) ([]dispatch.JournalRecord, error) { return recs, nil },
-		Now:     func() time.Time { return at.Add(time.Hour) },
-		InScope: onlyBridge,
+		Ticks: func(time.Time) ([]dispatch.JournalRecord, error) { return recs, nil },
+		Now:   func() time.Time { return at.Add(time.Hour) },
+		Scope: bridgeOnly,
 	}
 
 	get(t, h, "/api/dispatch/history")

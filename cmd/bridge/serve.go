@@ -180,7 +180,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		//
 		// Scoped: a repo this instance hides is absent from the list and its
 		// detail answers 404, without the forge call the detail would cost.
-		Discover: scopedRepos(reposWithMeta, repoScope.Allows),
+		Discover: scopedRepos(reposWithMeta, repoScope.Current),
 		Issues: func(c context.Context, forgeName, owner, repo string) ([]forge.Issue, error) {
 			cl := clientFor(forgeName)
 			if cl == nil {
@@ -255,9 +255,13 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		Ticks: func(since time.Time) ([]dispatch.JournalRecord, error) {
 			return dispatch.ReadJournal(dispatchJournalDir(), since)
 		},
-		// The journal names an owner and a repo but no forge, and the
-		// dispatcher only ever acts on GitHub.
-		InScope: func(owner, name string) bool { return repoScope.Allows("github", owner, name) },
+		// One read of the scope file per request, and that scope then judges
+		// every decision in the response. The journal names an owner and a
+		// repo but no forge, and the dispatcher only ever acts on GitHub.
+		Scope: func() func(owner, name string) bool {
+			s, _ := repoScope.Current()
+			return func(owner, name string) bool { return s.Allows("github", owner, name) }
+		},
 	})
 	registerUsageRoutes(apiMux, newUsageHandler())
 	apiMux.Handle("/api/pipeline", pipelineH) // GET only; the handler answers other methods with 405

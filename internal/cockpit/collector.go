@@ -985,7 +985,14 @@ func (c *Collector) applyScope(repos []core.Repo) []core.Repo {
 	c.scope = s
 	c.hidden = hidden
 	for _, rd := range hidden {
-		delete(c.unsupported, repoName(rd))
+		hiddenKey := repoName(rd)
+		delete(c.unsupported, hiddenKey)
+		// A per-repo source error outlives the repo that raised it: the issues
+		// and runs passes only clear the keys of the repos they collected, and
+		// a hidden repo is in neither pass again. Left behind, the board keeps
+		// naming the repo the scope is there to hide.
+		delete(c.errs, "issues "+hiddenKey)
+		delete(c.errs, "runs "+hiddenKey)
 	}
 	c.repos = slices.DeleteFunc(c.repos, func(rd RepoData) bool {
 		return !s.Allows(rd.Forge, rd.Owner, rd.Name)

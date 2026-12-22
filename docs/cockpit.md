@@ -319,7 +319,10 @@ host file names the repos this cockpit is about:
   scope — today's behaviour on a host that never wrote the file. Unknown
   top-level keys are ignored.
 - The file is re-read on **every collect** (so at most 60 s old): a repo newly
-  hidden by an edit leaves the board within one runs tick.
+  hidden by an edit leaves the board within one runs tick. `GET /api/repos` and
+  the dispatcher history re-read it once **per request** — once, not once per
+  repo or per decision, so a single response judges everything it carries
+  against the same scope.
 
 What an out-of-scope repo does:
 
@@ -329,7 +332,9 @@ What an out-of-scope repo does:
 - It is absent from `GET /api/pipeline`, `GET /api/inbox`, `GET /api/repos`
   (list and detail — the detail answers `404`), and from the board's sessions:
   a session running in a hidden clone or one of its `.worktrees/` disappears
-  with it rather than showing as an unattributed card.
+  with it rather than showing as an unattributed card. A source error it raised
+  before it was hidden (`issues owner/name`, `runs owner/name`) leaves `errors`
+  with it, so the board stops naming it.
 - Enrich, dispatch, clear-lock, merge and diff refuse it exactly as they refuse
   an unknown repo (`409 not on the board` / `not on the inbox`), because they
   look the card up on the board first.
@@ -502,7 +507,9 @@ so the UI's note stays there to toggle back with.
 
 One full journal record (`at` as RFC3339, exactly as in `ticks[].at`) plus
 `scopeHidden` for that record. `400` for a malformed timestamp, `404` when no
-tick has that time. `?scope=all` as above.
+tick has that time. `?scope=all` as above. The record's `repos` — the repos the
+tick scanned — is scoped like its decisions, so a hidden repo is not named
+there either.
 
 ### `POST /api/pipeline/refresh`
 

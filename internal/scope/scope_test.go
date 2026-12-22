@@ -168,14 +168,18 @@ func TestReloader_MalformedAtStart_FailsOpen(t *testing.T) {
 	}
 }
 
-func TestReloader_Allows_UsesCurrentFile(t *testing.T) {
+func TestReloader_Current_EditedFile_AppliesOnTheNextCall(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "repos.json")
 	r := &Reloader{Path: p, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	if !r.Allows("github", "o", "x") {
+	s, _ := r.Current()
+	if !s.Allows("github", "o", "x") {
 		t.Fatal("a missing file must allow everything")
 	}
 	writeFile(t, p, `{"scope":{"exclude":["github:o/*"]}}`)
-	if r.Allows("github", "o", "x") {
+
+	s, _ = r.Current()
+
+	if s.Allows("github", "o", "x") {
 		t.Fatal("an edited file must apply on the next call")
 	}
 }

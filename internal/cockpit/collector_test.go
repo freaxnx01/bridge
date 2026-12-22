@@ -28,6 +28,7 @@ type fakeWorld struct {
 	issues      map[string][]forge.Issue
 	issuesErr   map[string]error
 	runs        map[string][]forge.WorkflowRun
+	runsErr     map[string]error
 	prs         map[string][]forge.PullRequest
 	comments    map[string][]forge.Comment
 	issueErr    map[string]error
@@ -51,6 +52,7 @@ func newWorld(repos ...core.Repo) *fakeWorld {
 	return &fakeWorld{
 		repos: repos, wired: map[string]bool{}, issues: map[string][]forge.Issue{},
 		issuesErr: map[string]error{}, runs: map[string][]forge.WorkflowRun{},
+		runsErr:  map[string]error{},
 		prs:      map[string][]forge.PullRequest{},
 		comments: map[string][]forge.Comment{}, issueErr: map[string]error{},
 		detailIssue: map[string]forge.Issue{},
@@ -163,6 +165,9 @@ func (w *fakeWorld) sources() Sources {
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			w.runCalls[key(r)]++
+			if err := w.runsErr[key(r)]; err != nil {
+				return nil, err
+			}
 			return w.runs[key(r)], nil
 		},
 		Issue: func(_ context.Context, r core.Repo, number int) (forge.Issue, []forge.Comment, error) {
@@ -1343,6 +1348,34 @@ func TestCollectRuns_RepoNewlyHidden_DropsFromBoard(t *testing.T) {
 
 	if b := c.Board(); len(b.NeedsEnrichment) != 0 || b.ScopeHidden != 1 {
 		t.Fatalf("hidden repo still on the board: needsEnrichment=%d scopeHidden=%d", len(b.NeedsEnrichment), b.ScopeHidden)
+	}
+}
+
+// hasError reports whether the board names this source under errors.
+func hasError(errs []SourceError, source string) bool {
+	return slices.ContainsFunc(errs, func(e SourceError) bool { return e.Source == source })
+}
+
+func TestCollectIssues_RepoNewlyHidden_ClearsItsSourceErrors(t *testing.T) {
+	r := ghRepo("game")
+	w := newWorld(r)
+	w.wired[key(r)] = true
+	w.issues[key(r)] = []forge.Issue{gh(1, dispatch.LabelAIImplement)}
+	w.runsErr[key(r)] = errors.New("runs: no token")
+	c := NewCollector(w.sources(), Intervals{}, fixedNow, nil)
+	c.CollectIssues(context.Background())
+	c.CollectRuns(context.Background())
+	w.set(func() { w.issuesErr[key(r)] = errors.New("issues: no token") })
+	c.CollectIssues(context.Background())
+	if errs := c.Board().Errors; !hasError(errs, "issues o/game") || !hasError(errs, "runs o/game") {
+		t.Fatalf("precondition: want both the issues and the runs error, got %+v", errs)
+	}
+
+	w.set(func() { w.scope = &scope.Scope{Exclude: []string{"github:o/game"}} })
+	c.CollectIssues(context.Background())
+
+	if errs := c.Board().Errors; hasError(errs, "issues o/game") || hasError(errs, "runs o/game") {
+		t.Errorf("a hidden repo is still named under errors: %+v", errs)
 	}
 }
 
