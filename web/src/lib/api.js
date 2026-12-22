@@ -1,18 +1,6 @@
-// get reads an open endpoint. Its failure carries the status, so a caller can
-// tell "the server does not have this" from "the server broke".
-export async function get(path) {
-  const res = await fetch(path)
-  if (!res.ok) {
-    const err = new Error(`${path}: ${res.status} ${res.statusText}`)
-    err.status = res.status
-    throw err
-  }
-  return res.json()
-}
-
-// getAuthed reads a token-guarded endpoint. Unlike get it throws the same
-// {status, message} failure post throws, so the caller can tell a rejected
-// token from a stale card.
+// getAuthed reads a token-guarded endpoint — which, since #518, is every
+// endpoint that returns data. It throws the same {status, message} failure
+// post throws, so the caller can tell a rejected token from a stale card.
 export async function getAuthed(path, token) {
   const headers = {}
   if (token) headers.Authorization = `Bearer ${token}`

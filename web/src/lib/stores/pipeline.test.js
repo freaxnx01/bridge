@@ -5,6 +5,7 @@ vi.mock('./sse.js', () => ({
   sseEvent: { subscribe: (fn) => { fn(null); return () => {} } },
 }))
 
+import { setToken } from '../token.js'
 import { pipeline, startPipelinePolling } from './pipeline.js'
 
 function stubBoard(getBoard) {
@@ -78,5 +79,21 @@ describe('startPipelinePolling', () => {
     release()
     await vi.advanceTimersByTimeAsync(20000)
     expect(f).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('onTokenSaved', () => {
+  beforeEach(() => localStorage.clear())
+  afterEach(() => {
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  })
+
+  it('reloads when a token is saved', async () => {
+    const f = stubBoard(() => ({ running: [] }))
+    setToken('tok')
+    await vi.waitFor(() =>
+      expect(f).toHaveBeenCalledWith('/api/pipeline', { headers: { Authorization: 'Bearer tok' } }),
+    )
   })
 })

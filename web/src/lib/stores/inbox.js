@@ -1,5 +1,6 @@
 import { writable } from 'svelte/store'
-import { get as apiGet } from '../api.js'
+import { authedRead } from '../auth.js'
+import { onTokenSaved } from '../token.js'
 import { sseEvent } from './sse.js'
 
 export const inbox = writable(null)
@@ -7,7 +8,7 @@ export const inboxError = writable(null)
 
 export async function loadInbox() {
   try {
-    inbox.set(await apiGet('/api/inbox'))
+    inbox.set(await authedRead('/api/inbox'))
     inboxError.set(null)
   } catch (err) {
     inboxError.set(err.message)
@@ -16,7 +17,7 @@ export async function loadInbox() {
 
 // loadIssueDetail reads one issue's run history live. repo is "owner/name".
 export function loadIssueDetail(repo, number) {
-  return apiGet(`/api/inbox/${detailPath(repo)}/${number}`)
+  return authedRead(`/api/inbox/${detailPath(repo)}/${number}`)
 }
 
 // detailPath escapes the repo into the endpoint's `{owner}/{name}` pair, so a
@@ -32,6 +33,10 @@ function detailPath(repo) {
 sseEvent.subscribe((ev) => {
   if (ev?.type === 'inbox-updated') loadInbox()
 })
+
+// A saved token fills the page at once: the reads before it were refused, and
+// the poll below is a minute away.
+onTokenSaved(loadInbox)
 
 // INBOX_POLL_SECONDS is the fallback for a missed SSE event. It is fixed
 // rather than derived from the board's intervals: the inbox has no per-source

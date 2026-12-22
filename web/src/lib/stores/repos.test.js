@@ -20,6 +20,7 @@ const { sseEvent, emit } = vi.hoisted(() => {
 
 vi.mock('./sse.js', () => ({ sseEvent }))
 
+import { setToken } from '../token.js'
 import { repos, loadRepos, REPOS_MAX_AGE_MS } from './repos.js'
 
 function stubRepos(list) {
@@ -39,7 +40,7 @@ describe('loadRepos', () => {
     ])
     await loadRepos()
 
-    expect(f).toHaveBeenCalledWith('/api/repos')
+    expect(f).toHaveBeenCalledWith('/api/repos', { headers: {} })
     expect(get(repos)).toEqual([
       { forge: 'github', owner: 'freaxnx01', name: 'bridge' },
       { forge: 'ado', owner: 'personal', name: 'sandbox' },
@@ -101,5 +102,21 @@ describe('pipeline-updated', () => {
     const f = stubRepos([])
     emit({ type: 'inbox-updated' })
     expect(f).not.toHaveBeenCalled()
+  })
+})
+
+describe('onTokenSaved', () => {
+  beforeEach(() => localStorage.clear())
+  afterEach(() => {
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  })
+
+  it('reloads when a token is saved', async () => {
+    const f = stubRepos([])
+    setToken('tok')
+    await vi.waitFor(() =>
+      expect(f).toHaveBeenCalledWith('/api/repos', { headers: { Authorization: 'Bearer tok' } }),
+    )
   })
 })

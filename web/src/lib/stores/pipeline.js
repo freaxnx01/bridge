@@ -1,5 +1,6 @@
 import { writable, get } from 'svelte/store'
-import { get as apiGet } from '../api.js'
+import { authedRead } from '../auth.js'
+import { onTokenSaved } from '../token.js'
 import { sseEvent } from './sse.js'
 
 export const pipeline = writable(null)
@@ -7,7 +8,7 @@ export const pipelineError = writable(null)
 
 export async function loadPipeline() {
   try {
-    pipeline.set(await apiGet('/api/pipeline'))
+    pipeline.set(await authedRead('/api/pipeline'))
     pipelineError.set(null)
   } catch (err) {
     pipelineError.set(err.message)
@@ -17,6 +18,9 @@ export async function loadPipeline() {
 sseEvent.subscribe((ev) => {
   if (ev?.type === 'pipeline-updated') loadPipeline()
 })
+
+// A saved token fills the board at once, instead of at the next poll.
+onTokenSaved(loadPipeline)
 
 const MIN_POLL_SECONDS = 5
 
