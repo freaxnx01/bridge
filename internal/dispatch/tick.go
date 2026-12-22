@@ -90,9 +90,39 @@ func closesAnyIssue(pr forge.PullRequest, issues []forge.Issue) bool {
 	return false
 }
 
+// inFlightIssues returns the repo's issues whose dispatched run is still
+// working: labelled ai-implement, carrying neither ai:done nor ai:failed, and
+// with no open PR closing them yet. A run holds its slot from the moment it is
+// dispatched, not from the moment its PR opens (#431).
+//
+// The dedup is against *any* open closing PR, not just the counted agent PRs,
+// so a red pipeline PR's deliberately released slot stays released rather than
+// coming back as an in-flight one.
+func inFlightIssues(r RepoInput) []forge.Issue {
+	var out []forge.Issue
+	for _, i := range r.Issues {
+		if !hasLabel(i.Labels, LabelAIImplement) {
+			continue
+		}
+		if hasLabel(i.Labels, LabelAIDone) || hasLabel(i.Labels, LabelAIFailed) {
+			continue
+		}
+		if HasOpenPR(r.PRs, i.Number) {
+			continue
+		}
+		out = append(out, i)
+	}
+	return out
+}
+
 // CountOpenAgentPRs counts the open pipeline PRs (AgentPRs) per repo and in
 // total. A PR in r.RedPRs is left out: its required checks concluded red, so
 // it waits for a person and must not hold the lane up until morning.
+//
+// A dispatched run that has not opened its PR yet (inFlightIssues) counts
+// exactly like an open agent PR. Otherwise a tick fired while an earlier
+// dispatch is still implementing sees the slot as free and dispatches on top
+// of it.
 //
 // An autonomous lane's PRs are left out of the global total entirely: that cap
 // is the operator's review capacity, and nobody reviews them. They still count
@@ -108,6 +138,12 @@ func CountOpenAgentPRs(repos []RepoInput, bots []string, autonomous func(repo st
 			if r.RedPRs[pr.Number] {
 				continue
 			}
+			byRepo[r.Name]++
+			if !skipGlobal {
+				total++
+			}
+		}
+		for range inFlightIssues(r) {
 			byRepo[r.Name]++
 			if !skipGlobal {
 				total++
