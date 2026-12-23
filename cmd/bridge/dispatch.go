@@ -560,10 +560,13 @@ func setPaused(cmd *cobra.Command, paused bool) error {
 }
 
 // runDispatchStatus reports the configured caps and local dispatch state.
-// It makes no network call: in-flight PR counts would require a repo fetch,
-// which is out of scope for a v1 status command. The trailing-window usage it
-// reports comes from the local run ledger only, which keeps that property
-// intact.
+// Its only network call is the weekly usage reading, and only while that gate
+// is on: in-flight PR counts would require a repo fetch, which is out of scope
+// for a v1 status command, and the trailing-window usage comes from the local
+// run ledger.
+//
+// An unreadable weekly quota is reported, not returned: the operator asked for
+// the status, and "the gate would block, because X" is the answer.
 func runDispatchStatus(cmd *cobra.Command, _ []string) error {
 	cfg, err := loadDispatchConfig()
 	if err != nil {
@@ -585,6 +588,9 @@ func runDispatchStatus(cmd *cobra.Command, _ []string) error {
 	usedUSD, usedKnown := measureWindowUSD(measureFrom)
 	budget := dispatch.NewBudgetState(cfg.Budget, timing.RungOn, usedUSD, usedKnown)
 
+	reading, weeklyErr := readWeekly(context.Background(), cfg, fetchWeeklyQuota)
+	weekly := dispatch.NewWeeklyState(cfg.Budget.WeeklyCap, reading)
+
 	if dispatchJSON {
 		return emitJSON(cmd.OutOrStdout(), struct {
 			Limits            dispatch.Limits  `json:"limits"`
@@ -598,6 +604,15 @@ func runDispatchStatus(cmd *cobra.Command, _ []string) error {
 			BudgetRungActive  bool             `json:"budget_rung_active"`
 			NightCapApplies   bool             `json:"night_cap_applies"`
 			Lanes             []laneStatusJSON `json:"lanes,omitempty"`
+
+			WeeklyGateActive  bool      `json:"weekly_gate_active"`
+			WeeklyKnown       bool      `json:"weekly_known"`
+			WeeklyUsedPercent float64   `json:"weekly_used_percent"`
+			WeeklyCapPercent  float64   `json:"weekly_cap_percent"`
+			WeeklyResetsAt    time.Time `json:"weekly_resets_at,omitzero"`
+			// WeeklyError names why the reading failed. It carries a cause, never
+			// the token or the response body.
+			WeeklyError string `json:"weekly_error,omitempty"`
 		}{
 			Limits:            cfg.Limits,
 			Paused:            state.Paused,
@@ -610,6 +625,13 @@ func runDispatchStatus(cmd *cobra.Command, _ []string) error {
 			BudgetRungActive:  budget.Enabled,
 			NightCapApplies:   timing.NightCapApplies,
 			Lanes:             laneStatuses(cfg, state, now),
+
+			WeeklyGateActive:  weekly.Enabled,
+			WeeklyKnown:       weekly.Enabled && !weekly.Unknown,
+			WeeklyUsedPercent: weekly.UsedPercent,
+			WeeklyCapPercent:  weekly.Cap * 100,
+			WeeklyResetsAt:    weekly.ResetsAt,
+			WeeklyError:       weeklyErrText(weeklyErr),
 		})
 	}
 
@@ -638,6 +660,13 @@ func runDispatchStatus(cmd *cobra.Command, _ []string) error {
 			cfg.Budget.WindowHours, budget.UsedUSD, budget.LimitUSD, pct)
 	}
 	fmt.Fprintf(w, "budget rung: %s\n", dispatch.RungLabel(timing))
+	// The reset instant reads better in the operator's own zone; the JSON keeps
+	// whatever zone the endpoint named.
+	local := weekly
+	if !local.ResetsAt.IsZero() {
+		local.ResetsAt = local.ResetsAt.Local()
+	}
+	fmt.Fprintln(w, weeklyStatusLine(local, weeklyErr))
 	if state.LastTick.IsZero() {
 		fmt.Fprintln(w, "last tick: never")
 	} else {

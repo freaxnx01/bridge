@@ -93,3 +93,34 @@ func memoWeekly(fetch fetchWeekly, ttl time.Duration, now func() time.Time) fetc
 		return cached, cachedErr
 	}
 }
+
+// weeklyErrText renders err for the JSON surface, empty for no error.
+func weeklyErrText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// weeklyStatusLine renders the weekly gate for `dispatch status`. err is the
+// read's failure, if any; s is the state resolved from the same read.
+func weeklyStatusLine(s dispatch.WeeklyState, err error) string {
+	if !s.Enabled {
+		return "weekly quota: gate off (budget.weekly_cap not set)"
+	}
+	if s.Unknown {
+		cause := "no reading"
+		if err != nil {
+			cause = err.Error()
+		}
+		return fmt.Sprintf("weekly quota: unreadable (%s), dispatch blocked", cause)
+	}
+	line := fmt.Sprintf("weekly quota: used %.1f%% of %.1f%% cap", s.UsedPercent, s.Cap*100)
+	if !s.ResetsAt.IsZero() {
+		line += ", resets " + s.ResetsAt.Format(time.RFC3339)
+	}
+	if s.Exhausted() {
+		line += " (dispatch blocked)"
+	}
+	return line
+}

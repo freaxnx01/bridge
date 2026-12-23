@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -247,5 +249,127 @@ func TestNewPreviewTick_WeeklyBelowCap_Dispatches(t *testing.T) {
 	}
 	if len(tick.Decisions) != 1 || !tick.Decisions[0].Dispatch {
 		t.Errorf("decisions = %+v", tick.Decisions)
+	}
+}
+
+func TestWeeklyStatusLine_States(t *testing.T) {
+	resets := time.Date(2026, 12, 24, 8, 0, 0, 0, time.UTC)
+	read := func(p float64, at time.Time) dispatch.WeeklyReading {
+		return dispatch.WeeklyReading{UsedPercent: p, ResetsAt: at, Known: true}
+	}
+	for _, tc := range []struct {
+		name  string
+		state dispatch.WeeklyState
+		err   error
+		want  string
+	}{
+		{
+			name: "gate off",
+			want: "weekly quota: gate off (budget.weekly_cap not set)",
+		},
+		{
+			name:  "below the cap",
+			state: dispatch.NewWeeklyState(0.80, read(20, resets)),
+			want:  "weekly quota: used 20.0% of 80.0% cap, resets 2026-12-24T08:00:00Z",
+		},
+		{
+			name:  "at the cap",
+			state: dispatch.NewWeeklyState(0.80, read(83, resets)),
+			want:  "weekly quota: used 83.0% of 80.0% cap, resets 2026-12-24T08:00:00Z (dispatch blocked)",
+		},
+		{
+			name:  "no reset named",
+			state: dispatch.NewWeeklyState(0.80, read(0, time.Time{})),
+			want:  "weekly quota: used 0.0% of 80.0% cap",
+		},
+		{
+			name:  "unreadable",
+			state: dispatch.NewWeeklyState(0.80, dispatch.WeeklyReading{}),
+			err:   quota.ErrTokenExpired,
+			want:  "weekly quota: unreadable (OAuth token for Claude expired), dispatch blocked",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := weeklyStatusLine(tc.state, tc.err); got != tc.want {
+				t.Errorf("got  %q\nwant %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunDispatchStatus_WeeklyOff_MakesNoCall(t *testing.T) {
+	calls := weeklyEnv(t, "0", 20)
+	setDispatchFlags(t, false, false)
+
+	cmd := &cobra.Command{}
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	if err := runDispatchStatus(cmd, nil); err != nil {
+		t.Fatalf("runDispatchStatus: %v", err)
+	}
+
+	if !strings.Contains(out.String(), "weekly quota: gate off (budget.weekly_cap not set)") {
+		t.Errorf("output = %q", out.String())
+	}
+	if got := calls.Load(); got != 0 {
+		t.Errorf("the gate is off, yet the endpoint was called %d times", got)
+	}
+}
+
+func TestRunDispatchStatusJSON_Weekly_CarriesFields(t *testing.T) {
+	weeklyEnv(t, "0.80", 83)
+	setDispatchFlags(t, true, false)
+
+	cmd := &cobra.Command{}
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	if err := runDispatchStatus(cmd, nil); err != nil {
+		t.Fatalf("runDispatchStatus: %v", err)
+	}
+
+	var got map[string]any
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal %q: %v", out.String(), err)
+	}
+	if got["weekly_gate_active"] != true || got["weekly_known"] != true {
+		t.Errorf("gate fields = %v/%v", got["weekly_gate_active"], got["weekly_known"])
+	}
+	if got["weekly_used_percent"] != 83.0 {
+		t.Errorf("weekly_used_percent = %v", got["weekly_used_percent"])
+	}
+	capPct, _ := got["weekly_cap_percent"].(float64)
+	if math.Abs(capPct-80) > 1e-9 {
+		t.Errorf("weekly_cap_percent = %v", got["weekly_cap_percent"])
+	}
+	if got["weekly_resets_at"] != "2026-12-24T08:00:00Z" {
+		t.Errorf("weekly_resets_at = %v", got["weekly_resets_at"])
+	}
+	if _, ok := got["weekly_error"]; ok {
+		t.Errorf("weekly_error present on a good reading: %v", got["weekly_error"])
+	}
+}
+
+func TestRunDispatchStatusJSON_WeeklyUnreadable_NamesTheCause(t *testing.T) {
+	weeklyEnv(t, "0.80", 20)
+	t.Setenv("BRIDGE_CLAUDE_CREDENTIALS", filepath.Join(t.TempDir(), "absent.json"))
+	setDispatchFlags(t, true, false)
+
+	cmd := &cobra.Command{}
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	if err := runDispatchStatus(cmd, nil); err != nil {
+		t.Fatalf("an unreadable quota is reported, not returned: %v", err)
+	}
+
+	var got map[string]any
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal %q: %v", out.String(), err)
+	}
+	if got["weekly_known"] != false {
+		t.Errorf("weekly_known = %v", got["weekly_known"])
+	}
+	cause, _ := got["weekly_error"].(string)
+	if !strings.Contains(cause, "no Claude OAuth credentials") {
+		t.Errorf("weekly_error = %q", cause)
 	}
 }
