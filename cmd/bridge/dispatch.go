@@ -276,6 +276,14 @@ func runTick(cmd *cobra.Command, rec *dispatch.JournalRecord) error {
 		usedUSD, usedKnown = measureWindowUSD(timing.MeasureFrom)
 	}
 
+	// The weekly gate binds every window, so it is read on every tick that got
+	// this far. A failure is not fatal: the tick still renders and journals,
+	// and the unknown reading blocks every candidate with its own reason.
+	weekly, err := readWeekly(ctx, cfg, fetchWeeklyQuota)
+	if err != nil {
+		slog.Warn("dispatch: cannot read weekly Claude usage — all dispatch will be blocked", "error", err)
+	}
+
 	// The window gate stays --auto only, as before: GateNone is the manual
 	// tick's "decide everything, the operator asked for it".
 	mode := dispatch.GateNone
@@ -285,7 +293,7 @@ func runTick(cmd *cobra.Command, rec *dispatch.JournalRecord) error {
 	tick := dispatch.Evaluate(dispatch.TickInput{
 		Repos: repos, Config: cfg, State: state, Gate: gate,
 		Retries: retries, RetrySkips: retrySkips, RetryOnly: dispatchRetryOnly,
-		UsedUSD: usedUSD, UsedKnown: usedKnown, Now: now, Mode: mode,
+		UsedUSD: usedUSD, UsedKnown: usedKnown, Weekly: weekly, Now: now, Mode: mode,
 	})
 	decisions := tick.Decisions
 	if timing.RungOn {
