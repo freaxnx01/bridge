@@ -401,3 +401,25 @@ func TestBuildBoard_SessionInShownRepoNestedUnderHidden_Kept(t *testing.T) {
 		t.Fatalf("sessions = %v, want [a]", ids)
 	}
 }
+
+// A hidden repo's namesake on another forge is a different repo: hiding
+// github:o/foo must not take the sessions of the shown ado:o/foo with it.
+func TestBuildBoard_SessionInShownNamesakeOnOtherForge_Kept(t *testing.T) {
+	in := Input{
+		Repos:  []RepoData{{Forge: "ado", Owner: "o", Name: "foo", Path: "/r/ado/foo"}},
+		Hidden: []RepoData{{Forge: "github", Owner: "o", Name: "foo", Path: "/r/github/foo"}},
+		Sessions: []agentview.Session{
+			{SessionID: "shown", CWD: "/r/ado/foo"},
+			{SessionID: "hidden", CWD: "/r/github/foo"},
+		},
+	}
+
+	running := BuildBoard(in).Running
+
+	if len(running) != 1 || running[0].SessionID != "shown" {
+		t.Fatalf("running = %+v, want only session \"shown\"", running)
+	}
+	if running[0].Forge != "ado" || running[0].Repo != "o/foo" {
+		t.Errorf("card = %s:%s, want ado:o/foo", running[0].Forge, running[0].Repo)
+	}
+}

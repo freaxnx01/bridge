@@ -331,16 +331,17 @@ func sessionCards(in Input) []RunningCard {
 	// Resolved over the hidden repos too, and by longest prefix: a session in
 	// a hidden clone's worktree has to disappear with it rather than show as
 	// an unattributed card, while a shown clone nested under a hidden one
-	// still wins its own sessions.
+	// still wins its own sessions. The key carries the forge because the same
+	// owner/name can exist on two forges, only one of them hidden.
 	all := slices.Concat(in.Repos, in.Hidden)
 	hidden := make(map[string]bool, len(in.Hidden))
 	for _, rd := range in.Hidden {
-		hidden[repoName(rd)] = true
+		hidden[rd.Forge+":"+repoName(rd)] = true
 	}
 	out := make([]RunningCard, 0, len(in.Sessions))
 	for _, s := range in.Sessions {
 		repo, forgeName := repoForCWD(all, s.CWD)
-		if hidden[repo] {
+		if hidden[forgeName+":"+repo] {
 			continue
 		}
 		out = append(out, RunningCard{
