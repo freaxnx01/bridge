@@ -41,6 +41,10 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
 
+	// A developer's real host.conf would add billing calls to every dispatch
+	// test. Tests that need a setting override this with t.Setenv.
+	os.Setenv("AGENT_WORKFLOW_HOST_CONF", filepath.Join(claudeDir, "absent-host.conf"))
+
 	dir, err := os.MkdirTemp("", "bridge-bin-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "tempdir:", err)
