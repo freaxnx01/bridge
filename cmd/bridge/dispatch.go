@@ -193,6 +193,32 @@ func dispatchConfigPath() string {
 	return filepath.Join(home, ".config", "bridge", "dispatch.json")
 }
 
+// hostConfPath is agent-workflow's host.conf, which says which Claude
+// subscription this host's runs bill to. XDG_CONFIG_HOME is deliberately not
+// consulted: /gh:implement reads the fixed path, and honouring it here would
+// let the two read different files.
+func hostConfPath() (string, error) {
+	if v := os.Getenv("AGENT_WORKFLOW_HOST_CONF"); v != "" {
+		return v, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		// Discarding this would read as "no setting", which is the silent
+		// fallback to the wrong subscription this check exists to prevent.
+		return "", fmt.Errorf("resolve home directory: %w", err)
+	}
+	return filepath.Join(home, ".config", "agent-workflow", "host.conf"), nil
+}
+
+// loadHostBilling resolves the host's billing setting once per tick.
+func loadHostBilling() (dispatch.HostBilling, error) {
+	path, err := hostConfPath()
+	if err != nil {
+		return dispatch.HostBilling{}, err
+	}
+	return dispatch.ReadHostBilling(path)
+}
+
 func dispatchStatePath() string { return filepath.Join(cacheRoot(), "dispatch.json") }
 
 func dispatchLedgerPath() string { return filepath.Join(cacheRoot(), "usage.json") }
@@ -401,9 +427,10 @@ func fillCandidateComments(ctx context.Context, gh commentReader, in *dispatch.R
 	}
 }
 
-// applyDecisions writes the one label the dispatcher owns, then persists the
-// ledger and the nightly counter. It never writes agent:* or model:* — model
-// choice belongs to agent-workflow's classify-task.sh.
+// applyDecisions writes the labels the dispatcher owns — the lane's own and
+// the host's billing label — then persists the ledger and the nightly counter.
+// It never writes agent:* or model:* — model choice belongs to
+// agent-workflow's classify-task.sh.
 func applyDecisions(ctx context.Context, ds []dispatch.Decision, state dispatch.State, timing dispatch.Timing, cfg dispatch.Config) error {
 	_, err := applyDecisionsBooked(ctx, ds, state, timing, cfg)
 	return err
@@ -415,6 +442,11 @@ func applyDecisions(ctx context.Context, ds []dispatch.Decision, state dispatch.
 func applyDecisionsBooked(ctx context.Context, ds []dispatch.Decision, state dispatch.State, timing dispatch.Timing, cfg dispatch.Config) ([]usage.Run, error) {
 	var runs []usage.Run
 	var dispatchErr error
+
+	// Resolved once per tick, but only surfaced at the first live dispatch, so
+	// a tick with nothing to dispatch and a dry-run lane stay unaffected by a
+	// misconfigured host.
+	billing, billingErr := loadHostBilling()
 
 	laneDispatched := map[string]int{}
 	for _, d := range ds {
@@ -436,6 +468,18 @@ func applyDecisionsBooked(ctx context.Context, ds []dispatch.Decision, state dis
 			continue
 		}
 		owner, repo, num := d.Candidate.Owner, d.Candidate.Repo, d.Candidate.Issue.Number
+		// The billing label decides which subscription the run bills to, so it
+		// has to land before anything that triggers the pipeline. Running it
+		// ahead of the retry swap also means a failure here leaves no
+		// ai:retrying behind.
+		if err := billingErr; err != nil {
+			dispatchErr = fmt.Errorf("billing label %s#%d: %w", repo, num, err)
+			break
+		}
+		if err := dispatch.ApplyBillingLabel(ctx, gh, owner, repo, num, billing); err != nil {
+			dispatchErr = fmt.Errorf("billing label %s#%d: %w", repo, num, err)
+			break
+		}
 		if d.Candidate.Retry {
 			booked, err := applyRetry(ctx, gh, d)
 			if booked {

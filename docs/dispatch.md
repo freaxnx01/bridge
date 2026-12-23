@@ -177,6 +177,7 @@ Bridge dispatch checks and creates these labels:
 | `needs-enrichment` | Issue lacks clear task description; skip until enriched | Bridge intake (`/api/capture/issue`, MCP `create_issue`) or manual |
 | `parked` | Issue reached the pipeline's attempt cap; skip until manually unparked. Legacy spelling `🧊 parked` is still read, never written | Agent-workflow (`check-attempt-cap.sh`) |
 | `ai-implement` | Selected for dispatch; ready for the pipeline | Bridge dispatch (on selection) |
+| `billing:team`, `billing:personal` | Which Claude subscription the run bills to | Bridge dispatch (from `host.conf`, before the trigger) or `/gh:implement` |
 | `ai:done`, `ai:failed`, `ai:partial` | How the last run ended | Agent-workflow pipeline |
 | `ai:paused` | The pipeline paused the issue (e.g. out of credits); `pipeline-resume.sh` picks it up again | Agent-workflow pipeline |
 | `ai:review-blocked` | The review step could not run | Agent-workflow pipeline |
@@ -184,6 +185,41 @@ Bridge dispatch checks and creates these labels:
 | `ai:runner-blocked` | No runner could take the job | Agent-workflow pipeline |
 | `ai:checks-blocked` | The PR's checks could not complete | Agent-workflow pipeline |
 | `size:s`, `size:m`, `size:l` | Issue complexity estimate (small, medium, large) | Manual (operator) |
+
+### Billing label
+
+The pipeline picks its Claude OAuth secret from the issue's `billing:*` label.
+Without one it falls back to the repo's default `CLAUDE_CODE_OAUTH_TOKEN`, so a
+run bills whatever that secret happens to hold rather than the subscription of
+the host that dispatched it. Before the trigger lands, bridge therefore applies
+the host's label and removes the opposite one — for a new dispatch and for a
+retry alike.
+
+The setting is the `billing` key of agent-workflow's host config, the same file
+`/gh:implement` reads: `$AGENT_WORKFLOW_HOST_CONF` when set, otherwise
+`~/.config/agent-workflow/host.conf`. `XDG_CONFIG_HOME` is deliberately not
+consulted — honouring it here would let bridge and `/gh:implement` read
+different files.
+
+| `host.conf` | Result |
+|---|---|
+| file missing, or no `billing` key | no label; same calls as before |
+| `billing=team` / `billing=personal` | that label, opposite removed |
+| `billing=` | error |
+| any other value, including `Team` | error |
+| not a regular file, or unreadable | error |
+
+Syntax is `key=value`; whitespace around the line, key and value is trimmed,
+blank lines, `#` lines and other keys are ignored, and the last `billing` line
+wins. A trailing comment is part of the value, so `billing=team # x` is an
+error.
+
+An error, or a failing label call, stops the tick before any trigger is sent:
+the issue is not dispatched, no run is booked, and the error names the issue,
+the file and the value. Because the setting is host-wide, later issues in the
+same tick are not attempted either. The lane's own `labels` list is applied
+unchanged, so a lane that lists a `billing:*` label itself can still end up with
+both on an issue.
 
 ## When a run fails
 
@@ -342,6 +378,9 @@ swap in exactly this order:
 2. remove `ai-implement`
 3. add the lane's labels — this is what fires the pipeline
 4. remove `ai:retrying`
+
+The host's billing label is applied before step 1, so a billing failure leaves
+no `ai:retrying` behind.
 
 A failure stops the sequence and the error names the step. `ai:failed` is never
 touched; the next run report replaces the status label. (`workflow_dispatch`
