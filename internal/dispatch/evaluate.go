@@ -35,8 +35,12 @@ type TickInput struct {
 	RetryOnly  bool
 	UsedUSD    float64 // measured trailing usage; ignored when !UsedKnown
 	UsedKnown  bool
-	Now        time.Time
-	Mode       WindowMode
+	// Weekly is the account-wide weekly usage reading. Its zero value is "not
+	// known", which with a configured cap blocks everything — reading it is
+	// the caller's job precisely because it costs a network call.
+	Weekly WeeklyReading
+	Now    time.Time
+	Mode   WindowMode
 }
 
 // LaneGate is one configured lane's mode and spent counter.
@@ -51,21 +55,28 @@ type LaneGate struct {
 // Gates is every bound in force for a tick, in the shape the cockpit's gate
 // strip and the tick log both read.
 type Gates struct {
-	At          time.Time      `json:"at"`         // the instant evaluated
-	WindowOpen  bool           `json:"windowOpen"` // at Now, not At
-	NextOpening time.Time      `json:"nextOpening,omitzero"`
-	RungOn      bool           `json:"rungOn"`
-	UsedUSD     float64        `json:"usedUsd"`
-	AllowedUSD  float64        `json:"allowedUsd"` // WindowBudgetUSD * DaytimeCap
-	BudgetKnown bool           `json:"budgetKnown"`
-	NightCount  int            `json:"nightCount"`
-	NightCap    int            `json:"nightCap"`
-	GlobalOpen  int            `json:"globalOpen"`
-	GlobalCap   int            `json:"globalCap"`
-	OpenByRepo  map[string]int `json:"openByRepo,omitempty"`
-	Paused      bool           `json:"paused"`
-	LastTick    time.Time      `json:"lastTick,omitzero"`
-	Lanes       []LaneGate     `json:"lanes,omitempty"`
+	At          time.Time `json:"at"`         // the instant evaluated
+	WindowOpen  bool      `json:"windowOpen"` // at Now, not At
+	NextOpening time.Time `json:"nextOpening,omitzero"`
+	RungOn      bool      `json:"rungOn"`
+	UsedUSD     float64   `json:"usedUsd"`
+	AllowedUSD  float64   `json:"allowedUsd"` // WindowBudgetUSD * DaytimeCap
+	BudgetKnown bool      `json:"budgetKnown"`
+	// The weekly gate's reading. WeeklyUsedPct and WeeklyCapPct are both
+	// percentages, so a reader compares them without knowing the config's unit.
+	WeeklyOn       bool           `json:"weeklyOn"`
+	WeeklyKnown    bool           `json:"weeklyKnown"`
+	WeeklyUsedPct  float64        `json:"weeklyUsedPct"`
+	WeeklyCapPct   float64        `json:"weeklyCapPct"`
+	WeeklyResetsAt time.Time      `json:"weeklyResetsAt,omitzero"`
+	NightCount     int            `json:"nightCount"`
+	NightCap       int            `json:"nightCap"`
+	GlobalOpen     int            `json:"globalOpen"`
+	GlobalCap      int            `json:"globalCap"`
+	OpenByRepo     map[string]int `json:"openByRepo,omitempty"`
+	Paused         bool           `json:"paused"`
+	LastTick       time.Time      `json:"lastTick,omitzero"`
+	Lanes          []LaneGate     `json:"lanes,omitempty"`
 }
 
 // Tick is one evaluated tick: its decisions in ladder order, and the gates
@@ -89,6 +100,9 @@ func Evaluate(in TickInput) Tick {
 	acting, outOfWindow := partitionFor(in.Mode, ordered, in.Config, at)
 
 	budget := NewBudgetState(in.Config.Budget, timing.RungOn, in.UsedUSD, in.UsedKnown)
+	// The weekly gate is not keyed on the rung window: it bounds the account's
+	// week, which a night's dispatches drain exactly as a daytime tick does.
+	budget.Weekly = NewWeeklyState(in.Config.Budget.WeeklyCap, in.Weekly)
 	openByRepo, globalOpen := CountOpenAgentPRs(in.Repos, in.Config.PipelineBots, func(repo string) bool {
 		lane, _ := ResolveLane(in.Config.Lanes, repo, in.Gate)
 		return lane.Autonomous
@@ -119,14 +133,21 @@ func Evaluate(in TickInput) Tick {
 			UsedUSD:     budget.UsedUSD,
 			AllowedUSD:  budget.LimitUSD,
 			BudgetKnown: !budget.Unknown,
-			NightCount:  nightCount,
-			NightCap:    in.Config.Limits.MaxDispatchesPerNight,
-			GlobalOpen:  globalOpen,
-			GlobalCap:   in.Config.Limits.GlobalOpenPRs,
-			OpenByRepo:  openByRepo,
-			Paused:      in.State.Paused,
-			LastTick:    in.State.LastTick,
-			Lanes:       laneGates(in.Config, in.State, at),
+
+			WeeklyOn:       budget.Weekly.Enabled,
+			WeeklyKnown:    budget.Weekly.Enabled && !budget.Weekly.Unknown,
+			WeeklyUsedPct:  budget.Weekly.UsedPercent,
+			WeeklyCapPct:   budget.Weekly.Cap * 100,
+			WeeklyResetsAt: budget.Weekly.ResetsAt,
+
+			NightCount: nightCount,
+			NightCap:   in.Config.Limits.MaxDispatchesPerNight,
+			GlobalOpen: globalOpen,
+			GlobalCap:  in.Config.Limits.GlobalOpenPRs,
+			OpenByRepo: openByRepo,
+			Paused:     in.State.Paused,
+			LastTick:   in.State.LastTick,
+			Lanes:      laneGates(in.Config, in.State, at),
 		},
 	}
 }

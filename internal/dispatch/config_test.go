@@ -197,3 +197,24 @@ func TestDefaultConfig_Usage_UnsetResetDefaultThreshold(t *testing.T) {
 		t.Fatalf("defaults = %+v", u)
 	}
 }
+
+func TestLoadConfig_WeeklyCap_ReadOverDefaults(t *testing.T) {
+	if got := DefaultConfig().Budget.WeeklyCap; got != 0 {
+		t.Fatalf("default weekly_cap = %v, want 0 (gate off)", got)
+	}
+
+	path := filepath.Join(t.TempDir(), "dispatch.json")
+	if err := os.WriteFile(path, []byte(`{"budget":{"weekly_cap":0.8}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Budget.WeeklyCap != 0.8 {
+		t.Errorf("weekly_cap = %v, want 0.8", c.Budget.WeeklyCap)
+	}
+	if c.Budget.WindowHours != 5 {
+		t.Errorf("budget defaults lost: %+v", c.Budget)
+	}
+}
