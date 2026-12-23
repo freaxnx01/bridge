@@ -60,6 +60,60 @@ Skip reasons surfaced by `--dry-run` and `--json`:
 - `budget-exhausted <used>/<limit> USD` — the candidate's projected cost would cross the line
 - `budget-unknown` — usage could not be measured while the rung is active
 
+## Weekly quota gate
+
+The usage-budget rung above bounds one 5-hour window. The weekly quota gate bounds the subscription's **weekly** allowance, which the rung is blind to (#320) — and hitting the weekly limit costs days where the session window costs hours.
+
+It reads one figure: `seven_day.utilization`, the share of the weekly allowance already used, from Anthropic's OAuth usage endpoint (`GET /api/oauth/usage`), with the token Claude Code stores in `~/.claude/.credentials.json`. That is the same figure `/usage` prints as `weekly_all`. bridge **reads** the credentials file and never refreshes or rewrites it — that file is Claude Code's.
+
+Two consequences of reading the account's own figure rather than a local sum:
+
+- **It is account-wide.** Interactive work, `/enrich`, autopilot and dispatches from other machines all count, unlike the session rung's ledger (#432).
+- **It needs no calibration.** There is no constant to pin: `weekly_cap` is a share of a figure the account reports itself.
+
+The endpoint's second weekly window, `weekly_scoped` (plausibly a per-model allowance), is **not** bounded. It can get its own gate later if it turns out to bind first.
+
+### Where it applies
+
+Unlike the session rung, the gate is **not** keyed on `budget_rung`. It applies:
+
+- in **every** acting window, night included — a night of dispatches drains the week exactly as a daytime tick does;
+- to **every** lane, autonomous ones included;
+- to **retries** as well as first dispatches;
+- **before every other bound** in `ApplyCaps`, the session rung included.
+
+All dispatches in one tick share one reading. There is no per-run projection — a run's USD estimate does not convert to a share of the weekly allowance — so the other caps bound how many runs a single tick can add above the reading.
+
+### Fail closed
+
+With the gate on and the figure unreadable, every candidate is refused. Unreadable covers a missing or expired token, an HTTP error, a response bridge cannot parse, and a `weekly_cap` outside `0`–`1` (e.g. `80` written for 80%, which would otherwise compare a percentage against a share and leave the gate open).
+
+Skip reasons surfaced by `--dry-run` and `--json`:
+
+- `weekly-exhausted <used>%/<cap>%` — the week's allowance is spent to the cap
+- `weekly-unknown` — the gate is on and the figure could not be read, or the cap is unusable
+
+Two failure modes follow from depending on a credential and an undocumented endpoint:
+
+- **An expired token blocks the whole night.** bridge never refreshes it, so the fix is running Claude Code on the dispatch host. On macOS, Claude Code may keep the token in the keychain instead of the file, in which case the gate cannot read it at all and fails closed permanently.
+- **If Anthropic changes the endpoint, an armed gate blocks all dispatch** until bridge is fixed.
+
+Setting `budget.weekly_cap` to `0` is the way out of both. With it at `0` — the default — bridge reads no credential and makes no network call at all.
+
+### Arming it
+
+The unit of `utilization` is not documented, and a reading in the wrong unit would leave the gate silently open. So arm it in this order:
+
+1. `bridge dispatch pause`
+2. Set `budget.weekly_cap` in `dispatch.json` (e.g. `0.80`)
+3. `bridge dispatch status` and compare its `weekly quota:` percentage with the `weekly` figure in Claude Code's `/usage`
+4. Continue **only if they agree**
+5. `bridge dispatch resume`
+
+`bridge dispatch status` reports the gate on every run (used, blocked, unreadable with its cause, or off), and `--json` carries `weekly_gate_active`, `weekly_known`, `weekly_used_percent`, `weekly_cap_percent`, `weekly_resets_at` and `weekly_error`.
+
+The cockpit preview reads the same figure, through a 60-second memo, so the board agrees with the tick. It uses the **current** reading even when the window it previews opens after the weekly reset, so it can show a block that will be gone by then — usage cannot be read forward.
+
 ## Eligibility
 
 An issue is eligible for dispatch if it passes these checks in order (this is the order `dispatch.Eligible` applies them):
@@ -101,18 +155,19 @@ The sort is stable: equal-rank issues retain their input order.
 
 ## Caps
 
-Four independent bounds limit dispatch, checked in this order:
+Five independent bounds limit dispatch, checked in this order:
 
-1. **Usage-budget rung** — See "Usage-budget rung" above. Active inside a `budget_rung: true` window and in the `window_hours` shoulder before it; refuses with `budget-exhausted`/`budget-unknown`.
-2. **Nightly cap** — Bounds unattended spend. Prevents a spike of dispatches with no human oversight. Default: 5 dispatches. It applies **only while the covering window has `budget_rung: false`** — during a rung window the budget itself is the bound, and applying both would refuse daytime work using the night's spent counter. The counter resets at the start of the covering window's own occurrence (for `18:00`–`07:00`, the 18:00 boundary), so a 02:00 retry still belongs to the evening that preceded it.
-3. **Global open-PR cap** — Limits the operator's review capacity across all repos. Default: 3 open agent PRs total. Once reached, no further dispatch until some close.
-4. **Per-repo WIP cap** — Prevents conflicting concurrent PRs in one repo by limiting open agent PRs per repo. Default: 1 per repo. Configured per-repo via overrides in `dispatch.json`. Example: `"overrides": {"quotes": 2}` allows 2 concurrent PRs in the `quotes` repo.
+1. **Weekly quota gate** — See "Weekly quota gate" above. Off unless `budget.weekly_cap` is set; when on it applies in every window, to every lane and to retries, and refuses with `weekly-exhausted`/`weekly-unknown`.
+2. **Usage-budget rung** — See "Usage-budget rung" above. Active inside a `budget_rung: true` window and in the `window_hours` shoulder before it; refuses with `budget-exhausted`/`budget-unknown`.
+3. **Nightly cap** — Bounds unattended spend. Prevents a spike of dispatches with no human oversight. Default: 5 dispatches. It applies **only while the covering window has `budget_rung: false`** — during a rung window the budget itself is the bound, and applying both would refuse daytime work using the night's spent counter. The counter resets at the start of the covering window's own occurrence (for `18:00`–`07:00`, the 18:00 boundary), so a 02:00 retry still belongs to the evening that preceded it.
+4. **Global open-PR cap** — Limits the operator's review capacity across all repos. Default: 3 open agent PRs total. Once reached, no further dispatch until some close.
+5. **Per-repo WIP cap** — Prevents conflicting concurrent PRs in one repo by limiting open agent PRs per repo. Default: 1 per repo. Configured per-repo via overrides in `dispatch.json`. Example: `"overrides": {"quotes": 2}` allows 2 concurrent PRs in the `quotes` repo.
 
 An **open agent PR**, for both the global and the per-repo cap, is an open PR that closes one of the repo's open issues **and** was opened by a trusted pipeline identity — the logins in `BRIDGE_PIPELINE_BOTS`, the same list the attempt cap and the merge card use (unset means `github-actions[bot]` alone). A PR the operator wrote by hand never holds a slot, whatever its body says. A repo whose pipeline opens PRs under its own GitHub App must list that App's bot login (REST form, e.g. `freaxnx01-pipeline[bot]`), or its PRs do not count and the repo can get a second concurrent PR. An agent PR whose **required** checks (branch protection or ruleset) have concluded red does not hold a slot either: it stays open for review, but no longer blocks the rest of the night. A required check still running keeps the slot, as does a PR whose checks could not be read. This costs one GraphQL call per open agent PR per tick; the cockpit preview reads the same for the PRs it collects, but it collects them only for in-scope wired repos with a candidate, so its global count can fall short of the tick's (see "Dispatch verdicts and the gate strip" in `docs/cockpit.md`).
 
 A **dispatched run that has not opened its PR yet** holds a slot too: an open issue carrying `ai-implement`, with neither `ai:done` nor `ai:failed` and no open PR closing it, counts exactly like an open agent PR (per repo always, globally unless its lane is autonomous). Without this, a tick fired while an earlier dispatch is still implementing sees a free slot and dispatches on top of it (#431). A run that dies without posting a report keeps its slot until the issue is relabelled; a re-dispatched retry keeps `ai:failed` and so does not hold one.
 
-All four must pass before an issue is dispatched. Dry-run shows which bound (if any) caused a skip (the first one that was exceeded in the order above). An autonomous lane's candidates skip the nightly and global caps entirely (see "Autonomy lanes" below) but still respect a lane cap and the per-repo WIP cap.
+All five must pass before an issue is dispatched. Dry-run shows which bound (if any) caused a skip (the first one that was exceeded in the order above). An autonomous lane's candidates skip the nightly and global caps entirely (see "Autonomy lanes" below) but still respect a lane cap and the per-repo WIP cap.
 
 ## Autonomy lanes
 
@@ -385,6 +440,7 @@ Example with every key:
     "window_budget_usd": 12.0,
     "daytime_cap": 0.80,
     "mean_run_cost_usd": 2.0,
+    "weekly_cap": 0.80,
     "pricing": {
       "claude-opus-4-7": {
         "input": 15.0, "output": 75.0,
@@ -429,6 +485,7 @@ The `usage` block configures the cockpit's Stats area only (see
 | `budget.window_budget_usd` | float | 12.0 | Calibrated USD-equivalent cost of a full 5h subscription window — pin this against `/usage` (see "Calibration" below) |
 | `budget.daytime_cap` | float | 0.80 | Fraction of `window_budget_usd` the rung allows before refusing; the remainder is reserved for the operator |
 | `budget.mean_run_cost_usd` | float | 2.0 | Calibrated per-run cost, used both for the ledger and for projecting a candidate's cost |
+| `budget.weekly_cap` | float | 0 (gate off) | Share of the account's weekly Claude allowance at which **all** dispatch stops (see "Weekly quota gate" above). `0` turns the gate off, and bridge then reads no credential and makes no network call. Outside `0`–`1` the gate refuses everything with `weekly-unknown` |
 | `budget.pricing` | object | {} | Per-model rate overrides (`input`/`output`/`cache_read`/`cache_write`, USD/Mtok); unnamed models keep their built-in defaults; affects the cockpit's Stats view only, the rung prices runs at `mean_run_cost_usd` (#432) |
 | `usage.weekly_reset` | string | `""` | Cockpit Stats only — when the subscription's weekly window restarts, as `<weekday> <HH:MM> <IANA zone>` (e.g. `"Sun 18:00 Europe/Zurich"`). Empty or unparseable shows a rolling 7 days with a banner, and no projection |
 | `usage.weekly_budget_usd` | float | 0 | Cockpit Stats only — your own calibrated API-equivalent figure for a full week. `0` means no budget line and no warning; bridge never invents one, because the real weekly limit is not published |
@@ -445,7 +502,7 @@ The `usage` block configures the cockpit's Stats area only (see
 
 ## Calibration
 
-`window_budget_usd` and `mean_run_cost_usd` are empirical constants. There is no API reporting the subscription window's remaining headroom.
+`window_budget_usd` and `mean_run_cost_usd` are empirical constants. The session rung does not read the OAuth usage endpoint the weekly gate uses, so it has no reported figure for the 5-hour window's remaining headroom and these stay calibrated by hand.
 
 1. Compare the `**Cost:**` figures in recent run-report comments with `mean_run_cost_usd` and adjust.
 2. Set `window_budget_usd` to the pipeline spend you accept per window. The rung refuses at `window_budget_usd × daytime_cap`, so that line divided by `mean_run_cost_usd` is the number of dispatches per window. The defaults (12.0, 0.80, 2.0) allow four.
