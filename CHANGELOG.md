@@ -235,7 +235,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `repo-meta.json`: a description or topic cleared on GitHub (or a description
   cleared on GitLab or Forgejo) is now removed on refresh, instead of matching
   keyword lookups forever (#321).
-
+- Cockpit dispatch preview evaluates only the repos the real dispatch tick
+  sees, so its gates and verdicts match the timer (#402). The `age` ranking
+  reason shows the time when both issues were created on the same day.
 - `bridge dispatch`: `size:XL` issues now rank after `size:L`. The label was
   unknown to the size rung, so it counted as medium and dispatched ahead of
   `size:L`. The reason line and `ladder.size` now say `xl`. (#513)

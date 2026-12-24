@@ -166,6 +166,11 @@ window opening. So a Ready badge answers "what will the next tick inside a windo
 pick", which stays informative all day. `dispatch.json` and the dispatch state are
 re-read on every refresh, so config edits show without restarting `serve`.
 
+The preview evaluates only the repos the newest fetching dispatch tick decided
+on (its journaled `repos`), so repos `serve` can read but the timer's token
+cannot get no verdict and do not count toward the gates. Before the first
+fetching tick (or after 7 days without one) the preview is unscoped.
+
 - **Ready badge:** `next` (would dispatch) or `skip: <reason>`, plus the lane and a
   lane-downgrade reason when set.
 - **Gate strip** above the columns (and on the Dispatcher area): the *current*
