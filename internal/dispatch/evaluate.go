@@ -103,8 +103,8 @@ func Evaluate(in TickInput) Tick {
 	// The weekly gate is not keyed on the rung window: it bounds the account's
 	// week, which a night's dispatches drain exactly as a daytime tick does.
 	budget.Weekly = NewWeeklyState(in.Config.Budget.WeeklyCap, in.Weekly)
-	openByRepo, globalOpen := CountOpenAgentPRs(in.Repos, in.Config.PipelineBots, func(repo string) bool {
-		lane, _ := ResolveLane(in.Config.Lanes, repo, in.Gate)
+	openByRepo, globalOpen := CountOpenAgentPRs(in.Repos, in.Config.PipelineBots, func(owner, repo string) bool {
+		lane, _ := ResolveLane(in.Config.Lanes, owner, repo, in.Gate)
 		return lane.Autonomous
 	})
 	nightCount := in.State.DispatchesSince(NightStartForReport(in.Config, timing, at))
@@ -175,7 +175,7 @@ func lanedSkips(in TickInput, capped []Decision) []Decision {
 	out := append(slices.Clone(in.RetrySkips), capped...)
 	for i := range out {
 		out[i].Candidate.Lane, out[i].Candidate.LaneReason =
-			ResolveLane(in.Config.Lanes, out[i].Candidate.Repo, in.Gate)
+			ResolveLane(in.Config.Lanes, out[i].Candidate.Owner, out[i].Candidate.Repo, in.Gate)
 	}
 	return out
 }

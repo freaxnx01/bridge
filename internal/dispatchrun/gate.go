@@ -90,7 +90,7 @@ func ResolveGate(ctx context.Context, repos []dispatch.RepoInput, lanes []dispat
 	changed := false
 
 	for _, r := range repos {
-		if !dispatch.AnyAutonomousLaneMatches(lanes, r.Name) {
+		if !dispatch.AnyAutonomousLaneMatches(lanes, r.Owner, r.Name) {
 			continue
 		}
 		if v, ok := cache.fresh(r.Name, now); ok {

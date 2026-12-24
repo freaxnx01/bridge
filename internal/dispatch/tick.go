@@ -127,13 +127,13 @@ func inFlightIssues(r RepoInput) []forge.Issue {
 // An autonomous lane's PRs are left out of the global total entirely: that cap
 // is the operator's review capacity, and nobody reviews them. They still count
 // per repo, where the bound is conflicting concurrent PRs rather than review.
-func CountOpenAgentPRs(repos []RepoInput, bots []string, autonomous func(repo string) bool) (map[string]int, int) {
+func CountOpenAgentPRs(repos []RepoInput, bots []string, autonomous func(owner, repo string) bool) (map[string]int, int) {
 	byRepo := make(map[string]int, len(repos))
 	total := 0
 	for _, r := range repos {
 		// Resolved once per repo: the answer cannot change within one repo, and
 		// ResolveLane walks every lane's globs.
-		skipGlobal := autonomous(r.Name)
+		skipGlobal := autonomous(r.Owner, r.Name)
 		for _, pr := range AgentPRs(r, bots) {
 			if r.RedPRs[pr.Number] {
 				continue
@@ -204,7 +204,7 @@ func MergeInOrder(ordered []Candidate, groups ...[]Decision) []Decision {
 // cap walk and the label write read the same decision.
 func AssignLanes(cs []Candidate, lanes []Lane, gate GateState) {
 	for i := range cs {
-		cs[i].Lane, cs[i].LaneReason = ResolveLane(lanes, cs[i].Repo, gate)
+		cs[i].Lane, cs[i].LaneReason = ResolveLane(lanes, cs[i].Owner, cs[i].Repo, gate)
 	}
 }
 
