@@ -212,9 +212,11 @@ The gate reading is cached per `owner/name`, so two accounts' same-named repos n
 
 ### Second GitHub account
 
-Dispatch resolves the GitHub token **per repo owner**: first from that owner's own `.envrc` scope under the repos root (the same lookup the MCP surface uses), then falling back to `GH_TOKEN` from `dispatch.env`. A single-account setup therefore behaves exactly as before — every owner falls through to the one env token.
+Dispatch resolves the GitHub token **per repo owner**: first from that owner's own `.envrc` scope under the repos root (the same lookup the MCP surface uses), then falling back to `GH_TOKEN` from `dispatch.env`. An owner with no `.envrc` token of its own falls through to the env token and dispatches as before.
 
-An owner whose resolved token **differs** from `dispatch.env`'s is an account dispatch could not see before, so it is **opt-in**: only repos a lane lists as `owner/name` dispatch. A bare pattern never opts such an owner in — not `bob/*`'s bare counterpart `*`, and not the implicit default lane — so adding a second account's clones under the repos root never claims the whole account at once. The cockpit preview applies the same filter.
+**An owner that has its own `.envrc` token is compared against `dispatch.env`'s `GH_TOKEN`.** The comparison is on the token string, not the account: if the two PATs differ — a second account, or the same account with a separately issued or rotated PAT — that owner is treated as new, and its repos listed only by a bare pattern (`*`, `game-*`) or caught by the implicit default lane **stop dispatching**. To keep them, put the same PAT in both places, or list the repos as `owner/name`. Each skipped repo logs `owner not opted in` once per tick.
+
+An owner whose resolved token **differs** from `dispatch.env`'s is treated as an account dispatch could not see before, so it is **opt-in**: only repos a lane lists as `owner/name` dispatch. A bare pattern never opts such an owner in — not `bob/*`'s bare counterpart `*`, and not the implicit default lane — so adding a second account's clones under the repos root never claims the whole account at once. The cockpit preview applies the same filter and judges "differs" the same way: it reads `GH_TOKEN` from `dispatch.env` (next to `dispatch.json`) rather than from bridge serve's own environment, so the board matches what the timer tick decides.
 
 ```json
 "lanes": [
