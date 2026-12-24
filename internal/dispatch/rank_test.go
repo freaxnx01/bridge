@@ -1,8 +1,10 @@
 package dispatch
 
 import (
-	"github.com/freaxnx01/bridge/internal/forge"
 	"testing"
+	"time"
+
+	"github.com/freaxnx01/bridge/internal/forge"
 )
 
 func TestExplain_AdjacentCandidates_NamesFirstDifferingRung(t *testing.T) {
@@ -54,6 +56,14 @@ func TestExplain_AdjacentCandidates_NamesFirstDifferingRung(t *testing.T) {
 			a:    Candidate{Repo: "bridge", Issue: forge.Issue{Number: 1, Created: day("2026-10-01")}},
 			b:    Candidate{Repo: "bridge", Issue: forge.Issue{Number: 2, Created: day("2026-10-05")}},
 			want: "age: 2026-10-01 vs 2026-10-05",
+		},
+		{
+			name: "age on the same day shows time",
+			a: Candidate{Repo: "bridge", Issue: forge.Issue{Number: 1,
+				Created: time.Date(2026, 10, 9, 8, 15, 3, 0, time.UTC)}},
+			b: Candidate{Repo: "bridge", Issue: forge.Issue{Number: 2,
+				Created: time.Date(2026, 10, 9, 14, 2, 59, 0, time.UTC)}},
+			want: "age: 2026-10-09T08:15:03Z vs 2026-10-09T14:02:59Z",
 		},
 	}
 	for _, tc := range tests {
