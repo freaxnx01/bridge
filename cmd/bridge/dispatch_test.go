@@ -782,7 +782,7 @@ func TestApplyDecisionsPersistsTheDryRunLaneCounter(t *testing.T) {
 			Issue: forge.Issue{Number: 2}, Lane: lane}, Dispatch: true},
 	}
 
-	if err := applyDecisions(context.Background(), ds, dispatch.State{}, timing, cfg); err != nil {
+	if err := applyDecisions(context.Background(), ds, dispatch.State{}, timing, cfg, envDispatchClients()); err != nil {
 		t.Fatalf("applyDecisions: %v", err)
 	}
 

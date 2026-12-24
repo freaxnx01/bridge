@@ -34,12 +34,12 @@ func TestAssignLanes_GatedAndUngatedRepos_ResolveInPlace(t *testing.T) {
 		{Name: "hitl", Repos: []string{"*"}},
 	}
 	cs := []Candidate{
-		{Repo: "game-tschau-sepp", Issue: forge.Issue{Number: 1}},
-		{Repo: "game-huusli-jagd", Issue: forge.Issue{Number: 2}},
-		{Repo: "bridge", Issue: forge.Issue{Number: 3}},
+		{Owner: "alice", Repo: "game-tschau-sepp", Issue: forge.Issue{Number: 1}},
+		{Owner: "alice", Repo: "game-huusli-jagd", Issue: forge.Issue{Number: 2}},
+		{Owner: "alice", Repo: "bridge", Issue: forge.Issue{Number: 3}},
 	}
 
-	AssignLanes(cs, lanes, GateState{"game-tschau-sepp": true})
+	AssignLanes(cs, lanes, GateState{RepoKey("alice", "game-tschau-sepp"): true})
 
 	if cs[0].Lane.Name != "auto" || cs[0].LaneReason != "" {
 		t.Errorf("gated repo stays in auto: %+v", cs[0])
@@ -61,7 +61,7 @@ func TestCountOpenAgentPRs_AutonomousRepo_IsOutOfTheGlobalTotal(t *testing.T) {
 			Issues: []forge.Issue{{Number: 9}},
 			PRs:    []forge.PullRequest{{Body: "Closes #9", Author: DefaultPipelineBot}}},
 	}
-	autonomous := func(repo string) bool { return repo == "game-tschau-sepp" }
+	autonomous := func(_, repo string) bool { return repo == "game-tschau-sepp" }
 
 	byRepo, global := CountOpenAgentPRs(repos, nil, autonomous)
 
@@ -75,7 +75,7 @@ func TestCountOpenAgentPRs_AutonomousRepo_IsOutOfTheGlobalTotal(t *testing.T) {
 	}
 }
 
-func notAutonomous(string) bool { return false }
+func notAutonomous(_, _ string) bool { return false }
 
 const appBot = "freaxnx01-pipeline[bot]"
 
@@ -296,7 +296,7 @@ func TestCountOpenAgentPRs_InFlightIssueWithoutPR_HoldsASlot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repos := []RepoInput{{Forge: "github", Owner: "o", Name: "game-rhyflitzer",
 				Issues: tc.issues, PRs: tc.prs, RedPRs: tc.red}}
-			autonomous := func(string) bool { return tc.autonomous }
+			autonomous := func(_, _ string) bool { return tc.autonomous }
 
 			byRepo, global := CountOpenAgentPRs(repos, nil, autonomous)
 

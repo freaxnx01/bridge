@@ -262,10 +262,22 @@ func EnvFromDirenv(dir string, vars []string) map[string]string {
 // come back as empty strings. Falls back to the parent process env when direnv
 // is absent or fails, so tests without direnv still resolve tokens.
 func envFromDirenv(dir string, vars []string) map[string]string {
+	return envFromDirenvIn(dir, vars, nil)
+}
+
+// envFromDirenvIn is envFromDirenv run under env instead of this process's
+// environment; nil means this process's own. `direnv exec` passes its
+// environment through, so env decides what a scope that exports nothing
+// answers — and the fallbacks read env too, so both paths agree.
+func envFromDirenvIn(dir string, vars, env []string) map[string]string {
+	getenv := os.Getenv
+	if env != nil {
+		getenv = func(key string) string { return lookupEnv(env, key) }
+	}
 	result := make(map[string]string, len(vars))
 	if _, err := exec.LookPath("direnv"); err != nil {
 		for _, v := range vars {
-			result[v] = os.Getenv(v)
+			result[v] = getenv(v)
 		}
 		return result
 	}
@@ -283,11 +295,12 @@ func envFromDirenv(dir string, vars []string) map[string]string {
 		script.WriteString(`:-}"; `)
 	}
 	cmd := exec.Command("direnv", "exec", dir, "sh", "-c", script.String())
+	cmd.Env = env
 	cmd.Stderr = io.Discard
 	out, err := cmd.Output()
 	if err != nil {
 		for _, v := range vars {
-			result[v] = os.Getenv(v)
+			result[v] = getenv(v)
 		}
 		return result
 	}
@@ -306,12 +319,30 @@ func envFromDirenv(dir string, vars []string) map[string]string {
 // roots (the same per-owner discovery Refresh uses). Returns ok=false when no
 // github target for that owner is found or the token is empty.
 func GitHubToken(roots []string, owner string) (string, bool) {
+	return githubTokenIn(roots, owner, nil)
+}
+
+// GitHubTokenIn is GitHubToken resolved under env instead of this process's
+// environment. A scope whose .envrc exports no token answers with the token
+// env carries, so a caller judging what another process would resolve — the
+// cockpit preview mirroring the dispatch tick (#498) — passes that process's
+// environment rather than its own.
+func GitHubTokenIn(env []string) func(roots []string, owner string) (string, bool) {
+	if env == nil {
+		env = []string{}
+	}
+	return func(roots []string, owner string) (string, bool) {
+		return githubTokenIn(roots, owner, env)
+	}
+}
+
+func githubTokenIn(roots []string, owner string, procEnv []string) (string, bool) {
 	for _, root := range roots {
 		for _, t := range discoverRemoteTargets(root) {
 			if t.Forge != "github" || t.Owner != owner {
 				continue
 			}
-			env := envFromDirenv(t.Dir, []string{"GH_TOKEN", "GITHUB_TOKEN"})
+			env := envFromDirenvIn(t.Dir, []string{"GH_TOKEN", "GITHUB_TOKEN"}, procEnv)
 			tok := env["GH_TOKEN"]
 			if tok == "" {
 				tok = env["GITHUB_TOKEN"]
@@ -322,6 +353,18 @@ func GitHubToken(roots []string, owner string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// lookupEnv returns key's value in env, last assignment winning as it does
+// for exec.Cmd.Env; "" when key is absent.
+func lookupEnv(env []string, key string) string {
+	val := ""
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == key {
+			val = v
+		}
+	}
+	return val
 }
 
 // ForgejoEnv resolves dir's Forgejo token and API base as one pair, from one

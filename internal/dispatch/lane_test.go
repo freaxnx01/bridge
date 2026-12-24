@@ -62,7 +62,7 @@ func laneFixture() []Lane {
 }
 
 func TestResolveLane(t *testing.T) {
-	gate := GateState{"game-tschau-sepp": true}
+	gate := GateState{RepoKey("alice", "game-tschau-sepp"): true}
 
 	tests := []struct {
 		name       string
@@ -77,7 +77,7 @@ func TestResolveLane(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			lane, reason := ResolveLane(laneFixture(), tc.repo, gate)
+			lane, reason := ResolveLane(laneFixture(), "alice", tc.repo, gate)
 			if lane.Name != tc.wantLane {
 				t.Errorf("lane = %q want %q", lane.Name, tc.wantLane)
 			}
@@ -89,7 +89,7 @@ func TestResolveLane(t *testing.T) {
 }
 
 func TestResolveLaneNoLanesConfiguredUsesTheDefaultLane(t *testing.T) {
-	lane, reason := ResolveLane(nil, "bridge", nil)
+	lane, reason := ResolveLane(nil, "alice", "bridge", nil)
 	if lane.Name != DefaultLane().Name || reason != "" {
 		t.Errorf("lane=%+v reason=%q", lane, reason)
 	}
@@ -99,7 +99,7 @@ func TestResolveLaneDowngradeReachesTheDefaultLaneWhenNothingElseMatches(t *test
 	// An autonomous lane with no non-autonomous lane behind it must still fall
 	// back — to the implicit default — rather than dispatch autonomously.
 	lanes := []Lane{{Name: "auto", Repos: []string{"game-*"}, Autonomous: true}}
-	lane, reason := ResolveLane(lanes, "game-huusli-jagd", GateState{})
+	lane, reason := ResolveLane(lanes, "alice", "game-huusli-jagd", GateState{})
 	if lane.Name != DefaultLane().Name {
 		t.Errorf("lane = %q want %q", lane.Name, DefaultLane().Name)
 	}
@@ -112,17 +112,58 @@ func TestResolveLaneMalformedGlobDoesNotMatch(t *testing.T) {
 	// Ordering already treats a bad pattern as a non-match; lane resolution must
 	// not fail the whole tick on a config typo either.
 	lanes := []Lane{{Name: "broken", Repos: []string{"[unclosed"}}, {Name: "hitl", Repos: []string{"*"}}}
-	if lane, _ := ResolveLane(lanes, "bridge", nil); lane.Name != "hitl" {
+	if lane, _ := ResolveLane(lanes, "alice", "bridge", nil); lane.Name != "hitl" {
 		t.Errorf("lane = %q", lane.Name)
 	}
 }
 
 func TestAnyAutonomousLaneMatches(t *testing.T) {
 	lanes := laneFixture()
-	if !AnyAutonomousLaneMatches(lanes, "game-huusli-jagd") {
+	if !AnyAutonomousLaneMatches(lanes, "alice", "game-huusli-jagd") {
 		t.Error("a repo an autonomous lane claims must be gate-checked even before the gate is known")
 	}
-	if AnyAutonomousLaneMatches(lanes, "bridge") {
+	if AnyAutonomousLaneMatches(lanes, "alice", "bridge") {
 		t.Error("no autonomous lane claims it, so no agent.yml fetch is warranted")
+	}
+}
+
+func TestMatchesRepo_OwnerQualifiedPattern_MatchesOnlyThatOwner(t *testing.T) {
+	cases := []struct {
+		pattern, owner, repo string
+		want                 bool
+	}{
+		{"alice/foo", "alice", "foo", true},
+		{"alice/foo", "bob", "foo", false},
+		{"alice/*", "alice", "anything", true},
+		{"foo", "bob", "foo", true}, // bare name keeps matching any owner
+		{"*", "bob", "foo", true},
+	}
+	for _, c := range cases {
+		t.Run(c.pattern+"_"+c.owner, func(t *testing.T) {
+			if got := matchesRepo([]string{c.pattern}, c.owner, c.repo); got != c.want {
+				t.Errorf("matchesRepo(%q, %s/%s) = %v, want %v", c.pattern, c.owner, c.repo, got, c.want)
+			}
+		})
+	}
+}
+
+func TestResolveLane_SameNameOtherOwner_DoesNotInheritGate(t *testing.T) {
+	lanes := []Lane{{Name: "auto", Repos: []string{"foo"}, Autonomous: true}}
+	gate := GateState{RepoKey("alice", "foo"): true}
+	if l, _ := ResolveLane(lanes, "alice", "foo", gate); l.Name != "auto" {
+		t.Errorf("alice/foo lane = %q, want auto", l.Name)
+	}
+	if l, _ := ResolveLane(lanes, "bob", "foo", gate); l.Name != "default" {
+		t.Errorf("bob/foo lane = %q, want default (gate is per owner)", l.Name)
+	}
+}
+
+func TestListedByOwner_BarePatternsDoNotCount(t *testing.T) {
+	lanes := []Lane{{Name: "hitl", Repos: []string{"*", "foo"}}, {Name: "reviewed", Repos: []string{"bob/bar"}}}
+	if ListedByOwner(lanes, "bob", "foo") {
+		t.Error("bob/foo listed by bare patterns only, want false")
+	}
+	if !ListedByOwner(lanes, "bob", "bar") {
+		t.Error("bob/bar listed as owner/name, want true")
 	}
 }

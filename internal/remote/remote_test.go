@@ -767,3 +767,41 @@ func TestUpsertRepoMeta_ConcurrentUpserts_KeepEveryEntry(t *testing.T) {
 		}
 	}
 }
+
+// The lookup must answer as the process whose env it is handed would, not as
+// this one: a scope that exports no token passes the env's own through.
+func TestGitHubTokenIn_UsesTheGivenEnvNotTheProcessEnv(t *testing.T) {
+	root := t.TempDir()
+	mustMkdirEnvrc(t, filepath.Join(root, "github", "freaxnx01"))
+	t.Setenv("GH_TOKEN", "tok-process")
+	t.Setenv("GITHUB_TOKEN", "")
+
+	tok, ok := GitHubTokenIn([]string{"GH_TOKEN=tok-tick"})([]string{root}, "freaxnx01")
+	if !ok || tok != "tok-tick" {
+		t.Errorf("GitHubTokenIn = %q,%v, want tok-tick,true", tok, ok)
+	}
+	if _, ok := GitHubTokenIn(nil)([]string{root}, "freaxnx01"); ok {
+		t.Errorf("an empty env must not fall back to the process token")
+	}
+}
+
+// Same, through a `direnv exec` that succeeds: the child gets the given env.
+// The shim stands in for a scope whose .envrc exports no token.
+func TestGitHubTokenIn_DirenvExec_PassesTheGivenEnv(t *testing.T) {
+	bin := t.TempDir()
+	shim := "#!/bin/sh\n[ \"$1\" = exec ] || exit 1\nshift 2\nexec \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "direnv"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	root := t.TempDir()
+	mustMkdirEnvrc(t, filepath.Join(root, "github", "freaxnx01"))
+	t.Setenv("GH_TOKEN", "tok-process")
+	t.Setenv("GITHUB_TOKEN", "")
+
+	env := []string{"PATH=" + os.Getenv("PATH"), "GH_TOKEN=tok-tick"}
+	tok, ok := GitHubTokenIn(env)([]string{root}, "freaxnx01")
+	if !ok || tok != "tok-tick" {
+		t.Errorf("GitHubTokenIn = %q,%v, want tok-tick,true", tok, ok)
+	}
+}
