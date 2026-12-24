@@ -66,7 +66,9 @@ var navCmd = &cobra.Command{
 				return c.ListOpenIssues(ctx, owner, repo)
 			},
 			FetchRemote: func(ctx context.Context) ([]forge.RepoRef, error) {
-				return remote.Refresh(ctx, reposRoots(),
+				// nil clones: nav has no discovered list in hand, so Refresh
+				// walks the roots itself.
+				return remote.Refresh(ctx, reposRoots(), nil,
 					filepath.Join(cacheRoot(), "remote.list"),
 					filepath.Join(cacheRoot(), "repo-meta.json"))
 			},
