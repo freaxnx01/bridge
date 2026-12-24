@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/freaxnx01/bridge/internal/forge"
 	"github.com/freaxnx01/bridge/internal/milestone"
@@ -198,9 +199,27 @@ func TestMilestonesClose_AlreadyRunning_409(t *testing.T) {
 		close(release)
 		<-done
 	})
-	<-started
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first close never started")
+	}
 
-	w := milestonePost(t, h, `{"forge":"github","repo":"o/r","milestone":1}`)
+	// The second request runs off the test goroutine: without the in-flight
+	// guard it would block on release, and the test must fail, not hang.
+	second := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		h.CloseHandler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/milestones/close",
+			strings.NewReader(`{"forge":"github","repo":"o/r","milestone":1}`)))
+		second <- w
+	}()
+	var w *httptest.ResponseRecorder
+	select {
+	case w = <-second:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second request blocked behind the first: the in-flight guard did not refuse it")
+	}
 	if w.Code != http.StatusConflict {
 		t.Fatalf("second request: status = %d (%s)", w.Code, w.Body)
 	}

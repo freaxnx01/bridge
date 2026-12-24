@@ -335,3 +335,45 @@ func TestClose_NeverDrains_StopsAtTheRoundLimit(t *testing.T) {
 		t.Errorf("closed %v, want nothing", f.closed)
 	}
 }
+
+func TestClose_OnlyAClosedBacklog_IsRefused(t *testing.T) {
+	f := newFake(map[int]int{10: 1}).withoutMilestone(6)
+	f.milestones = append(f.milestones, forge.Milestone{Number: 8, Title: "backlog", State: "closed"})
+
+	_, err := Close(context.Background(), f, request(1))
+	if !errors.Is(err, ErrNoTarget) {
+		t.Errorf("err = %v, want ErrNoTarget: a closed backlog is no default target", err)
+	}
+	if f.writes != 0 {
+		t.Errorf("%d writes, want none", f.writes)
+	}
+}
+
+// listingFailsAfter answers the first `ok` listings and fails every later one,
+// as a forge that goes away halfway through a run would.
+type listingFailsAfter struct {
+	*fakeForge
+	ok     int
+	served int
+}
+
+func (f *listingFailsAfter) ListOpenIssuesInMilestone(ctx context.Context, owner, repo string, milestone int) ([]forge.Issue, error) {
+	f.served++
+	if f.served > f.ok {
+		return nil, errors.New("the forge is gone")
+	}
+	return f.fakeForge.ListOpenIssuesInMilestone(ctx, owner, repo, milestone)
+}
+
+func TestClose_ListingFailsAfterMoves_ReportsMoved(t *testing.T) {
+	f := &listingFailsAfter{fakeForge: newFake(map[int]int{10: 1, 11: 1}), ok: 1}
+
+	_, err := Close(context.Background(), f, request(1))
+	var partial *PartialError
+	if !errors.As(err, &partial) || partial.Issue != 0 || !slices.Equal(partial.Moved, []int{10, 11}) {
+		t.Fatalf("err = %v, want a PartialError after moving #10 and #11", err)
+	}
+	if len(f.closed) != 0 {
+		t.Errorf("closed %v after a failed listing", f.closed)
+	}
+}

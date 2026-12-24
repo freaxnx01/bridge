@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/freaxnx01/bridge/internal/api"
 	"github.com/freaxnx01/bridge/internal/core"
@@ -232,7 +233,11 @@ func milestoneTestHandler(t *testing.T, forgeAPI *fakeGithubAPI) (*api.Milestone
 		}
 	})
 	wait := func() []string {
-		<-done
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the repo was never refreshed")
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		return append([]string(nil), refreshed...)
