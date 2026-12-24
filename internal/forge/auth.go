@@ -24,7 +24,14 @@ type AuthError struct {
 }
 
 func (e *AuthError) Error() string {
-	return fmt.Sprintf("%s token rejected by %s (%d %s)", e.Forge, e.Host, e.Status, e.Message)
+	return e.Forge + " " + e.Detail()
+}
+
+// Detail is the rejection without the leading forge name, for callers that
+// already name the forge themselves — remote.TargetError labels its line
+// "<forge>/<owner>:" and would otherwise say "github" twice.
+func (e *AuthError) Detail() string {
+	return fmt.Sprintf("token rejected by %s (%d %s)", e.Host, e.Status, e.Message)
 }
 
 // authError returns an *AuthError when status, header and body describe a
