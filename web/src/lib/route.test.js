@@ -4,7 +4,7 @@ import { parseHash, detailHash } from './route.js'
 describe('parseHash', () => {
   it.each([
     ['', 'inbox'], ['#', 'inbox'], ['#inbox', 'inbox'], ['#pipeline', 'pipeline'],
-    ['#dispatcher', 'dispatcher'], ['#stats', 'stats'], ['#arch', 'arch'], ['#bogus', 'inbox'], ['#Pipeline', 'inbox'],
+    ['#dispatcher', 'dispatcher'], ['#stats', 'stats'], ['#arch', 'arch'], ['#milestones', 'milestones'], ['#bogus', 'inbox'], ['#Pipeline', 'inbox'],
   ])('maps %j to the %s view without a detail', (hash, view) => {
     expect(parseHash(hash)).toEqual({ view, detail: null })
   })

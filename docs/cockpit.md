@@ -22,6 +22,7 @@ on a phone as well as on a PC. Back and Forward work.
 |---|---|
 | `#inbox`, `''`, `#`, anything unknown | Inbox |
 | `#pipeline` | Pipeline board |
+| `#milestones` | Milestones (close a milestone, carry its open issues) |
 | `#dispatcher` | Dispatcher |
 | `#stats` | Stats (subscription usage) |
 | `#arch` | Architecture |
@@ -184,6 +185,31 @@ scope exists to avoid.
 
 A failed preview shows under `errors` with source `dispatch`; the last good
 preview is kept.
+
+## Milestones area
+
+`#milestones` closes a milestone and moves its open issues to another one,
+on GitHub and Forgejo repos. Design: [`docs/design/milestone-close/`](design/milestone-close/).
+
+- **Pick a repo** from the dropdown. It lists the GitHub and Forgejo repos the
+  repo filter lets through; picking one asks for the API token when none is
+  stored, and reads `GET /api/milestones` (see "API" below).
+- **The table** shows every open milestone, plus the closed ones that still
+  hold open items, marked `closed`: their leftovers can be moved out the same
+  way (`Move open issues…`). Due dates show as the forge stores them.
+- **The dialog** names the source and the target, `backlog` (any case)
+  preselected when the repo has an open one. Without one, a target has to be
+  picked before the button enables. With no open items there is nothing to
+  pick. The forge's open count includes pull requests: **issues move, pull
+  requests keep their milestone**.
+- **Dispatcher warning.** When the source is the repo's only open milestone
+  with a due date, the dialog warns that closing it stops the dispatcher from
+  filtering that repo by milestone, so any ready issue becomes dispatchable.
+  API callers get no such warning.
+- **Result.** One line, e.g. `✓ Moved 5 issues to backlog · v0.3 is closed`,
+  or `✗ <message>` when the server stopped. The list is read again either way
+  (not after a rejected token or origin). A run that stopped halfway can simply
+  be repeated: it continues where it stopped.
 
 ## Dispatcher area
 
