@@ -209,7 +209,12 @@ type Config struct {
 	SlotsPath   string // path to slots.json
 	// RecentPath is the MRU file read (read-only) to build the picker's Recent
 	// section. Empty disables the section.
-	RecentPath   string
+	RecentPath string
+	// ForgetRecent removes one repo path from the MRU file RecentPath reads.
+	// Nil disables the x / delete key on a Recent row.
+	ForgetRecent func(path string) error
+	// ClearRecent empties that same MRU file. Nil disables the X key.
+	ClearRecent  func() error
 	DefaultAgent string // BRIDGE_DEFAULT_AGENT ("" => no auto-launch agent; nav uses claude)
 	AgentArgs    []string
 	// Backend is the session backend nav launches into and reads live sessions
