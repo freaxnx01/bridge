@@ -232,6 +232,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `bridge dispatch`: `size:XL` issues now rank after `size:L`. The label was
+  unknown to the size rung, so it counted as medium and dispatched ahead of
+  `size:L`. The reason line and `ladder.size` now say `xl`. (#513)
 - GitHub remote listings (`bridge nav` refresh, the picker's remote rows) now
   include **every** owned repo, not only the first 100 — `ListRepos` pages
   through `/user/repos` instead of reading a single page, so an owner past 100

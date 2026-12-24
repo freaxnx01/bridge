@@ -17,7 +17,7 @@ type Ladder struct {
 	Milestone    string    `json:"milestone,omitempty"`
 	MilestoneDue time.Time `json:"milestone_due,omitzero"`
 	Type         string    `json:"type"` // "bug" | "feat" | "other"
-	Size         string    `json:"size"` // "s" | "m" | "l"
+	Size         string    `json:"size"` // "s" | "m" | "l" | "xl"
 	Created      time.Time `json:"created"`
 }
 
@@ -126,6 +126,8 @@ func sizeLabel(labels []string) string {
 		return "s"
 	case 2:
 		return "l"
+	case 3:
+		return "xl"
 	default:
 		return "m"
 	}

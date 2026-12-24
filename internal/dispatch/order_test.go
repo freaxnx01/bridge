@@ -151,3 +151,37 @@ func TestTypeRank(t *testing.T) {
 		})
 	}
 }
+
+func TestSizeRank(t *testing.T) {
+	tests := []struct {
+		name   string
+		labels []string
+		want   int
+	}{
+		{"S is rank 0", []string{"size:S"}, 0},
+		{"M is rank 1", []string{"size:M"}, 1},
+		{"L is rank 2", []string{"size:L"}, 2},
+		{"XL is rank 3", []string{"size:XL"}, 3},
+		{"xl is case-insensitive", []string{"size:xl"}, 3},
+		{"unknown size falls back to medium", []string{"size:huge"}, 1},
+		{"no labels falls back to medium", nil, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := sizeRank(tt.labels); got != tt.want {
+				t.Errorf("sizeRank(%v) = %d, want %d", tt.labels, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestOrder_XLOlderThanL_SortsAfterL(t *testing.T) {
+	cs := []Candidate{
+		{Repo: "a", Issue: forge.Issue{Number: 1, Labels: []string{"feat", "size:XL"}, Created: day("2026-01-01")}},
+		{Repo: "b", Issue: forge.Issue{Number: 2, Labels: []string{"feat", "size:L"}, Created: day("2026-06-01")}},
+	}
+	got := Order(cs, nil)
+	if got[0].Issue.Number != 2 {
+		t.Fatalf("position 0: got #%d, want #2 (full order %v)", got[0].Issue.Number, numbers(got))
+	}
+}
