@@ -39,9 +39,9 @@ func lastTickRepos(records []dispatch.JournalRecord) ([]string, bool) {
 }
 
 // scopeToTick keeps the inputs whose "owner/name" is in scope, in input order.
-// The preview runs on serve's per-owner clients, which reach repos the timer's
-// single token cannot; filtering to the tick's set keeps their PRs out of the
-// gates and their issues out of the verdicts.
+// The preview runs over serve's repo set, which can hold repos the tick
+// skipped (no token for the owner, a failed fetch); filtering to the tick's
+// set keeps their PRs out of the gates and their issues out of the verdicts.
 func scopeToTick(inputs []dispatch.RepoInput, scope []string) []dispatch.RepoInput {
 	in := make(map[string]bool, len(scope))
 	for _, r := range scope {

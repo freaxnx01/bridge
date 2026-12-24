@@ -199,9 +199,10 @@ const weeklyPreviewTTL = time.Minute
 // each call (the operator edits them while serve runs), and nothing is written
 // back. fetch supplies the weekly reading, which the preview needs for the same
 // reason the tick does — without it the board shows every candidate as
-// weekly-unknown. It evaluates only the repos the newest fetching tick decided
-// on (from the journal), because serve's per-owner clients reach repos the
-// timer's token cannot.
+// weekly-unknown. After the opt-in filter it evaluates only the repos the
+// newest fetching tick decided on (from the journal), because serve's repo set
+// is not the tick's: the tick also drops repos it has no token for or failed
+// to fetch.
 //
 // The retry pass is left out on purpose — it costs a workflow-run listing and
 // a comment read per candidate, which an open board endpoint must not spend on
