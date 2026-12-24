@@ -66,7 +66,7 @@ func readEnvFile(path string) (map[string]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // best-effort close of a read-only file
 	vars := map[string]string{}
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
