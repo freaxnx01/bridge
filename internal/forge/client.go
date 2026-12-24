@@ -152,7 +152,8 @@ const maxLabelPages = 10
 
 // maxRepoPages bounds the owner repo-listing pagination loop, the same safety
 // backstop as maxCommentPages: at Forgejo's default 50 items per page it
-// covers 1000 repos before the loop gives up.
+// covers 1000 repos, and at GitHub's 100 per page 2000, before the loop gives
+// up.
 const maxRepoPages = 20
 
 // Comment is a single issue comment.

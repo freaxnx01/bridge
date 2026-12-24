@@ -77,6 +77,118 @@ func TestGithubListRepos_ArchivedReturnedWithFlag(t *testing.T) {
 	}
 }
 
+// githubRepoPage renders a /user/repos page of count repos named r<first>…,
+// so the pagination tests can ask for a full page without 100 literals.
+func githubRepoPage(first, count int) string {
+	items := make([]string, 0, count)
+	for i := first; i < first+count; i++ {
+		items = append(items, fmt.Sprintf(`{"name":"r%d","visibility":"public","owner":{"login":"freaxnx01"}}`, i))
+	}
+	return "[" + strings.Join(items, ",") + "]"
+}
+
+func TestGithubListRepos_PaginatesPastTheFirstPage(t *testing.T) {
+	// Past 100 owned repos the surplus silently vanished from nav and the
+	// picker's remote rows — one unpaginated page was all we ever read (#193).
+	var pages []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		pages = append(pages, q.Get("page"))
+		// The filters must ride along on every page, not just the first.
+		if q.Get("per_page") != "100" || q.Get("visibility") != "all" || q.Get("affiliation") != "owner" {
+			t.Errorf("page %s query = %s", q.Get("page"), r.URL.RawQuery)
+		}
+		switch q.Get("page") {
+		case "1":
+			w.Write([]byte(githubRepoPage(0, 100)))
+		case "2":
+			w.Write([]byte(githubRepoPage(100, 2)))
+		default:
+			t.Errorf("unexpected page %q", q.Get("page"))
+		}
+	}))
+	defer srv.Close()
+
+	repos, err := NewGithubClient("token", srv.URL).ListRepos(context.Background(), "freaxnx01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(repos) != 102 {
+		t.Fatalf("want 102 repos across both pages, got %d", len(repos))
+	}
+	if repos[101].Name != "r101" {
+		t.Errorf("last repo = %q, want r101", repos[101].Name)
+	}
+	if got := strings.Join(pages, ","); got != "1,2" {
+		t.Errorf("pages requested = %q, want \"1,2\"", got)
+	}
+}
+
+func TestGithubListRepos_ExactlyOneFullPage_StopsOnEmptySecondPage(t *testing.T) {
+	var pages []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pages = append(pages, r.URL.Query().Get("page"))
+		if r.URL.Query().Get("page") == "1" {
+			w.Write([]byte(githubRepoPage(0, 100)))
+			return
+		}
+		w.Write([]byte(`[]`))
+	}))
+	defer srv.Close()
+
+	repos, err := NewGithubClient("token", srv.URL).ListRepos(context.Background(), "freaxnx01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(repos) != 100 {
+		t.Fatalf("want 100 repos, got %d", len(repos))
+	}
+	// An empty page is a short page: the loop stops there rather than paging on.
+	if got := strings.Join(pages, ","); got != "1,2" {
+		t.Errorf("pages requested = %q, want \"1,2\"", got)
+	}
+}
+
+func TestGithubListRepos_ErrorOnLaterPage_FailsTheCall(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page") == "1" {
+			w.Write([]byte(githubRepoPage(0, 100)))
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	repos, err := NewGithubClient("token", srv.URL).ListRepos(context.Background(), "freaxnx01")
+	if err == nil {
+		t.Fatalf("want an error, got %d repos", len(repos))
+	}
+	// A partial list is the same silent loss this fix is about.
+	if repos != nil {
+		t.Errorf("want no repos alongside the error, got %d", len(repos))
+	}
+}
+
+func TestGithubListRepos_AlwaysFullPages_StopsAtMaxRepoPages(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.Write([]byte(githubRepoPage(0, 100)))
+	}))
+	defer srv.Close()
+
+	repos, err := NewGithubClient("token", srv.URL).ListRepos(context.Background(), "freaxnx01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requests != maxRepoPages {
+		t.Errorf("requests = %d, want the %d-page bound", requests, maxRepoPages)
+	}
+	if len(repos) != maxRepoPages*100 {
+		t.Errorf("got %d repos, want %d", len(repos), maxRepoPages*100)
+	}
+}
+
 func TestGithubListIssues(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/repos/freaxnx01/bridge/issues" {
