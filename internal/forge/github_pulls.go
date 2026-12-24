@@ -142,8 +142,8 @@ func (c *GithubClient) ListCheckRuns(ctx context.Context, owner, repo, sha strin
 	return out, nil
 }
 
-// ListCommitStatuses returns the combined status's per-context entries — the
-// latest status for each context on the commit.
+// ListCommitStatuses returns the first page (100) of the combined status's
+// per-context entries — the latest status for each context on the commit.
 func (c *GithubClient) ListCommitStatuses(ctx context.Context, owner, repo, sha string) ([]CommitStatus, error) {
 	var raw struct {
 		Statuses []struct {
@@ -153,7 +153,8 @@ func (c *GithubClient) ListCommitStatuses(ctx context.Context, owner, repo, sha 
 			TargetURL   string `json:"target_url"`
 		} `json:"statuses"`
 	}
-	if err := c.get(ctx, repoPath(owner, repo)+"/commits/"+url.PathEscape(sha)+"/status", &raw); err != nil {
+	path := repoPath(owner, repo) + "/commits/" + url.PathEscape(sha) + "/status?per_page=100"
+	if err := c.get(ctx, path, &raw); err != nil {
 		return nil, err
 	}
 	out := make([]CommitStatus, 0, len(raw.Statuses))

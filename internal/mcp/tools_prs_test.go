@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -248,6 +249,31 @@ func TestHandleGetPR_ReturnsPRFilesAndChecksForHeadSHA(t *testing.T) {
 	}
 	if len(out.Warnings) != 0 {
 		t.Errorf("warnings: %v", out.Warnings)
+	}
+}
+
+func TestHandleGetPR_SerializesMergedFalse(t *testing.T) {
+	c := newFakePRs()
+	c.pr = forge.PullRequest{Number: 90, HeadSHA: "abc"} // unmerged
+
+	_, out, err := depsFor(c).handleGetPR(context.Background(), nil,
+		getPRInput{Forge: "github", Owner: "o", Repo: "r", Number: 90})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		PR map[string]any `json:"pr"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	merged, present := decoded.PR["merged"]
+	if !present || merged != false {
+		t.Errorf("pr.merged = %v (present=%v), want false present in %s", merged, present, raw)
 	}
 }
 
