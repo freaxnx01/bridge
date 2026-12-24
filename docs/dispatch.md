@@ -148,7 +148,7 @@ Issues are sorted by a five-rung ladder before applying caps:
 1. **Repo priority** — If `repo_priority` is configured, a repo's rank is the index of the first pattern it matches (Go `path.Match` glob syntax — literal names match exactly; entries containing `*`, `?`, `[...]` match as patterns), scanned in list order. Repos matching no pattern sort after every configured entry. If `repo_priority` is unset or empty, this rung is skipped and ordering falls straight through to milestone due date, identical to the pre-existing behavior.
 2. **Milestone due date** — Issues in milestones with earlier due dates sort first. Issues with no active milestone sort last.
 3. **Type** — Bug/fix issues (labels `bug` or `fix`, case-insensitive) sort first (rank 0), then feature issues (label `feat`, rank 1), then everything else (rank 2).
-4. **Size** — Issues labeled `size:s` sort first (rank 0), then `size:m` (rank 1), then `size:l` (rank 2). Unlabeled issues default to rank 1 (medium).
+4. **Size** — Issues labeled `size:s` sort first (rank 0), then `size:m` (rank 1), then `size:l` (rank 2), then `size:xl` (rank 3). Matching is case-insensitive. Unlabeled issues and unknown sizes default to rank 1 (medium).
 5. **Age** — Older issues (earlier creation date) sort first within the same size bucket.
 
 The sort is stable: equal-rank issues retain their input order.
@@ -239,7 +239,7 @@ Bridge dispatch checks and creates these labels:
 | `ai:review-failed` | The review rejected the run's PR | Agent-workflow pipeline |
 | `ai:runner-blocked` | No runner could take the job | Agent-workflow pipeline |
 | `ai:checks-blocked` | The PR's checks could not complete | Agent-workflow pipeline |
-| `size:s`, `size:m`, `size:l` | Issue complexity estimate (small, medium, large) | Manual (operator) |
+| `size:s`, `size:m`, `size:l`, `size:xl` | Issue complexity estimate (small, medium, large, extra large) | Manual (operator) |
 
 ### Billing label
 

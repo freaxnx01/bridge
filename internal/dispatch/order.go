@@ -51,7 +51,7 @@ func typeRank(labels []string) int {
 	return 2
 }
 
-// sizeRank maps size:s|m|l to the ladder's fourth rung. Unlabelled is "m",
+// sizeRank maps size:s|m|l|xl to the ladder's fourth rung. Unlabelled is "m",
 // so an unsized issue never jumps ahead of a deliberate quick win.
 func sizeRank(labels []string) int {
 	for _, l := range labels {
@@ -62,6 +62,8 @@ func sizeRank(labels []string) int {
 			return 1
 		case "size:l":
 			return 2
+		case "size:xl":
+			return 3
 		}
 	}
 	return 1

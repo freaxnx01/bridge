@@ -44,6 +44,12 @@ func TestExplain_AdjacentCandidates_NamesFirstDifferingRung(t *testing.T) {
 			want: "size: s vs m",
 		},
 		{
+			name: "size xl renders as xl",
+			a:    Candidate{Repo: "bridge", Issue: forge.Issue{Number: 1, Labels: []string{"size:L"}}},
+			b:    Candidate{Repo: "bridge", Issue: forge.Issue{Number: 2, Labels: []string{"size:XL"}}},
+			want: "size: l vs xl",
+		},
+		{
 			name: "age",
 			a:    Candidate{Repo: "bridge", Issue: forge.Issue{Number: 1, Created: day("2026-10-01")}},
 			b:    Candidate{Repo: "bridge", Issue: forge.Issue{Number: 2, Created: day("2026-10-05")}},
@@ -157,5 +163,15 @@ func TestCollectCandidates_ActiveMilestone_LandsOnTheCandidate(t *testing.T) {
 	}
 	if got[0].Milestone != "M1" || !got[0].MilestoneDue.Equal(day("2026-11-20")) {
 		t.Errorf("got %+v", got[0])
+	}
+}
+
+func TestExplain_XLCandidate_LadderSizeIsXL(t *testing.T) {
+	c := Candidate{Repo: "bridge", Issue: forge.Issue{Number: 1, Labels: []string{"size:XL"}}}
+
+	got := Explain([]Candidate{c}, nil)[0].Ladder.Size
+
+	if got != "xl" {
+		t.Errorf("Ladder.Size = %q, want %q", got, "xl")
 	}
 }
