@@ -248,7 +248,7 @@ type PullRequest struct {
 	URL            string    `json:"url,omitempty"`
 	Created        time.Time `json:"created,omitempty"`
 	Updated        time.Time `json:"updated,omitempty"`
-	Merged         bool      `json:"merged,omitempty"`
+	Merged         bool      `json:"merged"`
 	MergeableState string    `json:"mergeable_state,omitempty"`
 	ChangedFiles   int       `json:"changed_files,omitempty"`
 }
