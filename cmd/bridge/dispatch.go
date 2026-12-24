@@ -284,14 +284,17 @@ func runTick(cmd *cobra.Command, rec *dispatch.JournalRecord) error {
 	}
 
 	ctx := context.Background()
-	repos, err := fetchRepoInputs(ctx, cfg.PipelineBots)
+	// One resolver per tick: a tick is a fresh process, and each distinct owner
+	// costs one direnv exec.
+	clients := dispatchClientsFromEnv()
+	repos, err := fetchRepoInputs(ctx, clients, cfg.Lanes, cfg.PipelineBots)
 	if err != nil {
 		return err
 	}
 	rec.Repos = repoNames(repos)
 
-	gate := resolveGate(ctx, repos, cfg.Lanes, now)
-	retries, retrySkips := collectRetriesForTick(ctx, repos, now, cfg.Limits.MaxAttempts, cfg.PipelineBots)
+	gate := resolveGate(ctx, clients, repos, cfg.Lanes, now)
+	retries, retrySkips := collectRetriesForTick(ctx, clients, repos, now, cfg.Limits.MaxAttempts, cfg.PipelineBots)
 
 	// The rung is keyed on what it guards, not on --auto: a manual tick burns
 	// the same quota, and a pre-dawn tick burns the window the operator will
@@ -338,18 +341,43 @@ func runTick(cmd *cobra.Command, rec *dispatch.JournalRecord) error {
 	if dispatchDryRun {
 		return nil
 	}
-	runs, err := applyDecisionsBooked(ctx, decisions, state, timing, cfg)
+	runs, err := applyDecisionsBooked(ctx, decisions, state, timing, cfg, clients)
 	// The ledger is what makes a dispatch real, so the journal promotes only
 	// the runs it booked — a label that never landed stays not_applied.
 	markBooked(rec.Decisions, runs)
 	return err
 }
 
+// optedIn reports whether a repo of this owner may dispatch at all. An owner
+// reached with its own token rather than dispatch.env's is one dispatch could
+// not see before (#498): its repos only dispatch where a lane names them as
+// owner/name, so adding a second account never claims the whole account
+// through a bare `*` lane or the implicit default lane.
+func optedIn(c ownerClient, lanes []dispatch.Lane, owner, repo string) bool {
+	return !c.newOwner || dispatch.ListedByOwner(lanes, owner, repo)
+}
+
+// optedInRepos drops the repos of a newly reachable owner that no lane names
+// as owner/name. The dispatch path never fetches them; a caller that got its
+// repos elsewhere — the cockpit preview — filters them here instead.
+func optedInRepos(clients *dispatchClients, lanes []dispatch.Lane, repos []dispatch.RepoInput) []dispatch.RepoInput {
+	out := make([]dispatch.RepoInput, 0, len(repos))
+	for _, r := range repos {
+		if r.Forge == "github" && !optedIn(clients.forOwner(r.Owner), lanes, r.Owner, r.Name) {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
 // fetchRepoInputs reads every discovered repo's issues, milestones and open
-// PRs, plus which of the pipeline PRs (opened by one of bots) are red. Mirror the error handling in cmd/bridge/issues.go: keep the first
-// error, skip the failing repo, keep going — one unreachable repo must not
-// stop the whole tick.
-func fetchRepoInputs(ctx context.Context, bots []string) ([]dispatch.RepoInput, error) {
+// PRs, plus which of the pipeline PRs (opened by one of bots) are red. Each
+// repo is read through its own owner's client. Mirror the error handling in
+// cmd/bridge/issues.go: keep the first error, skip the failing repo, keep
+// going — one unreachable repo must not stop the whole tick.
+func fetchRepoInputs(ctx context.Context, clients *dispatchClients, lanes []dispatch.Lane,
+	bots []string) ([]dispatch.RepoInput, error) {
 	repos, err := discoverAllRoots()
 	if err != nil {
 		return nil, err
@@ -362,11 +390,19 @@ func fetchRepoInputs(ctx context.Context, bots []string) ([]dispatch.RepoInput, 
 			continue
 		}
 		githubRepos++
-		gh, ok := clientFor(r.Forge).(*forge.GithubClient)
-		if !ok || gh == nil {
+		c := clients.forOwner(r.Owner)
+		gh := c.gh
+		if gh == nil {
+			slog.Warn("dispatch: no GitHub token for owner — skipping repo",
+				"forge", "github", "owner", r.Owner, "repo", r.Name)
 			continue
 		}
 		clientsResolved++
+		if !optedIn(c, lanes, r.Owner, r.Name) {
+			slog.Info("dispatch: owner not opted in — list it as owner/name in a lane",
+				"forge", "github", "owner", r.Owner, "repo", r.Name)
+			continue
+		}
 		in := dispatch.RepoInput{Forge: r.Forge, Owner: r.Owner, Name: r.Name}
 		if in.Issues, err = gh.ListOpenIssues(ctx, r.Owner, r.Name); err != nil {
 			if firstErr == nil {
@@ -402,7 +438,8 @@ func fetchRepoInputs(ctx context.Context, bots []string) ([]dispatch.RepoInput, 
 		slog.Warn("dispatch: skipped repo(s) due to fetch error", "error", firstErr)
 	}
 	if githubRepos > 0 && clientsResolved == 0 {
-		slog.Warn("dispatch: no GitHub client available — check GH_TOKEN/BRIDGE_GITHUB_API", "github_repos", githubRepos)
+		slog.Warn("dispatch: no GitHub client available — check GH_TOKEN in dispatch.env or the owner's .envrc",
+			"github_repos", githubRepos)
 	}
 	return out, nil
 }
@@ -439,15 +476,17 @@ func fillCandidateComments(ctx context.Context, gh commentReader, in *dispatch.R
 // the host's billing label — then persists the ledger and the nightly counter.
 // It never writes agent:* or model:* — model choice belongs to
 // agent-workflow's classify-task.sh.
-func applyDecisions(ctx context.Context, ds []dispatch.Decision, state dispatch.State, timing dispatch.Timing, cfg dispatch.Config) error {
-	_, err := applyDecisionsBooked(ctx, ds, state, timing, cfg)
+func applyDecisions(ctx context.Context, ds []dispatch.Decision, state dispatch.State, timing dispatch.Timing,
+	cfg dispatch.Config, clients *dispatchClients) error {
+	_, err := applyDecisionsBooked(ctx, ds, state, timing, cfg, clients)
 	return err
 }
 
 // applyDecisionsBooked is applyDecisions plus the runs it booked. The journal
 // needs that list to tell a dispatch that happened from one the tick only
 // meant to make: booking is the same line the ledger draws.
-func applyDecisionsBooked(ctx context.Context, ds []dispatch.Decision, state dispatch.State, timing dispatch.Timing, cfg dispatch.Config) ([]usage.Run, error) {
+func applyDecisionsBooked(ctx context.Context, ds []dispatch.Decision, state dispatch.State, timing dispatch.Timing,
+	cfg dispatch.Config, clients *dispatchClients) ([]usage.Run, error) {
 	var runs []usage.Run
 	var dispatchErr error
 
@@ -471,11 +510,13 @@ func applyDecisionsBooked(ctx context.Context, ds []dispatch.Decision, state dis
 			laneDispatched[lane.Name]++
 			continue
 		}
-		gh, ok := clientFor("github").(*forge.GithubClient)
-		if !ok || gh == nil {
+		owner, repo, num := d.Candidate.Owner, d.Candidate.Repo, d.Candidate.Issue.Number
+		gh := clients.forOwner(owner).gh
+		if gh == nil {
+			slog.Warn("dispatch: no GitHub token for owner — skipping repo",
+				"forge", "github", "owner", owner, "repo", repo)
 			continue
 		}
-		owner, repo, num := d.Candidate.Owner, d.Candidate.Repo, d.Candidate.Issue.Number
 		// The billing label decides which subscription the run bills to, so it
 		// has to land before anything that triggers the pipeline. Running it
 		// ahead of the retry swap also means a failure here leaves no

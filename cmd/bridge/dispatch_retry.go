@@ -20,14 +20,20 @@ type retryReader interface {
 
 // collectRetries picks the issues whose last pipeline run stopped for a reason
 // a re-dispatch can fix, and the skip rows for the ones it looked at and left
-// alone. Non-GitHub repos are skipped silently: only GitHub Actions posts the
-// run marker the decision reads.
-func collectRetries(ctx context.Context, gh retryReader, repos []dispatch.RepoInput, now time.Time,
+// alone. Each repo is read through its own owner's reader; an owner with none
+// is skipped, exactly as its repos were never fetched. Non-GitHub repos are
+// skipped silently: only GitHub Actions posts the run marker the decision reads.
+func collectRetries(ctx context.Context, readerFor func(owner string) retryReader,
+	repos []dispatch.RepoInput, now time.Time,
 	maxAttempts int, bots []string) ([]dispatch.Candidate, []dispatch.Decision) {
 	var cands []dispatch.Candidate
 	var skips []dispatch.Decision
 	for _, r := range repos {
 		if r.Forge != "github" {
+			continue
+		}
+		gh := readerFor(r.Owner)
+		if gh == nil {
 			continue
 		}
 		c, s := retriesForRepo(ctx, gh, r, now, maxAttempts, bots)
@@ -112,16 +118,19 @@ func skipRetry(c dispatch.Candidate, reason string) dispatch.Decision {
 	return dispatch.Decision{Candidate: c, Dispatch: false, Reason: reason}
 }
 
-// collectRetriesForTick resolves the GitHub client the retry pass reads
-// through. Without one there is nothing to read, and passing a typed-nil
-// client as the interface would turn that into a nil dereference.
-func collectRetriesForTick(ctx context.Context, repos []dispatch.RepoInput, now time.Time,
-	maxAttempts int, bots []string) ([]dispatch.Candidate, []dispatch.Decision) {
-	gh, ok := clientFor("github").(*forge.GithubClient)
-	if !ok || gh == nil {
-		return nil, nil
+// collectRetriesForTick resolves the GitHub client the retry pass reads each
+// owner's repos through. Without one there is nothing to read, and passing a
+// typed-nil client as the interface would turn that into a nil dereference.
+func collectRetriesForTick(ctx context.Context, clients *dispatchClients, repos []dispatch.RepoInput,
+	now time.Time, maxAttempts int, bots []string) ([]dispatch.Candidate, []dispatch.Decision) {
+	readerFor := func(owner string) retryReader {
+		gh := clients.forOwner(owner).gh
+		if gh == nil {
+			return nil
+		}
+		return gh
 	}
-	return collectRetries(ctx, gh, repos, now, maxAttempts, bots)
+	return collectRetries(ctx, readerFor, repos, now, maxAttempts, bots)
 }
 
 // applyRetry re-dispatches one issue and reports whether the run has to be

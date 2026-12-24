@@ -33,7 +33,7 @@ func TestDispatchClients_ForOwner(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := newDispatchClients(nil, c.envToken, "", fakeOwnerTokens).forOwner(c.owner)
+			got := newDispatchClients(nil, c.envToken, "https://example.invalid", fakeOwnerTokens).forOwner(c.owner)
 			if (got.gh != nil) != c.wantClient || got.newOwner != c.wantNew {
 				t.Errorf("forOwner(%s) = client:%v new:%v, want client:%v new:%v",
 					c.owner, got.gh != nil, got.newOwner, c.wantClient, c.wantNew)

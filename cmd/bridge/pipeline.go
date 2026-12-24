@@ -217,7 +217,12 @@ func newPreviewTick(fetch fetchWeekly) func(ctx context.Context, repos []dispatc
 		}
 
 		now := time.Now()
-		gate := resolveGate(ctx, repos, cfg.Lanes, now)
+		// The preview shows what a tick would decide, so it applies the same
+		// opt-in filter: a newly reachable owner's unlisted repos are not
+		// candidates and must not read as ones the board is about to dispatch.
+		clients := dispatchClientsFromEnv()
+		repos = optedInRepos(clients, cfg.Lanes, repos)
+		gate := resolveGate(ctx, clients, repos, cfg.Lanes, now)
 		usedUSD, usedKnown := previewBudget(cfg, dispatch.NextActingInstant(cfg, now), now)
 		// The reading is the current one even when the previewed window opens
 		// after the weekly reset, so the board can show a block that will be

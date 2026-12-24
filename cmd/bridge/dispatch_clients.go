@@ -79,7 +79,10 @@ func (d *dispatchClients) resolve(owner string) ownerClient {
 			})
 		return ownerClient{gh: gh, newOwner: tok != d.envToken}
 	}
-	if d.envToken == "" && d.apiBase == "" {
+	// The env token is the fallback, as before #498. A base with no token is
+	// not access: the dispatch path writes labels, so a credential-less client
+	// only turns every call into a 401. Skipping says so once per repo instead.
+	if d.envToken == "" {
 		return ownerClient{}
 	}
 	return ownerClient{gh: forge.NewGithubClient(d.envToken, d.apiBase)}

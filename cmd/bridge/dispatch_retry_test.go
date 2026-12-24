@@ -89,7 +89,7 @@ func TestCollectRetries_FailedRateLimitStop_Selected(t *testing.T) {
 		43: {markerComment(rateLimitMarker, retryMarkerAt)},
 	}}
 
-	cands, skips := collectRetries(context.Background(), gh,
+	cands, skips := collectRetries(context.Background(), readerAlways(gh),
 		[]dispatch.RepoInput{githubRepoInput(failedIssue(43))}, retryTickNow(), 2, nil)
 
 	if len(cands) != 1 {
@@ -123,7 +123,7 @@ func TestCollectRetries_NoPredicateMatch_NoAPICalls(t *testing.T) {
 		{Forge: "forgejo", Owner: "f", Name: "notes", Issues: []forge.Issue{failedIssue(1)}},
 	}
 
-	cands, skips := collectRetries(context.Background(), gh, repos, retryTickNow(), 2, nil)
+	cands, skips := collectRetries(context.Background(), readerAlways(gh), repos, retryTickNow(), 2, nil)
 
 	if len(cands) != 0 || len(skips) != 0 {
 		t.Errorf("nothing to retry: cands=%+v skips=%+v", cands, skips)
@@ -136,7 +136,7 @@ func TestCollectRetries_NoPredicateMatch_NoAPICalls(t *testing.T) {
 func TestCollectRetries_ParkedFailed_SkippedWithoutFetch(t *testing.T) {
 	gh := &fakeRetryReader{}
 
-	cands, skips := collectRetries(context.Background(), gh,
+	cands, skips := collectRetries(context.Background(), readerAlways(gh),
 		[]dispatch.RepoInput{githubRepoInput(failedIssue(43, "ai-implement", "ai:failed", "parked"))},
 		retryTickNow(), 2, nil)
 
@@ -160,7 +160,7 @@ func TestCollectRetries_RunsUnreadable_FailsClosed(t *testing.T) {
 		issues:  map[int][]forge.Comment{43: {markerComment(rateLimitMarker, retryMarkerAt)}},
 	}
 
-	cands, skips := collectRetries(context.Background(), gh,
+	cands, skips := collectRetries(context.Background(), readerAlways(gh),
 		[]dispatch.RepoInput{githubRepoInput(failedIssue(43))}, retryTickNow(), 2, nil)
 
 	if len(cands) != 0 {
@@ -181,7 +181,7 @@ func TestCollectRetries_IssueUnreadable_OnlyThatOne(t *testing.T) {
 	}
 	repos := []dispatch.RepoInput{githubRepoInput(failedIssue(43), failedIssue(44))}
 
-	cands, skips := collectRetries(context.Background(), gh, repos, retryTickNow(), 2, nil)
+	cands, skips := collectRetries(context.Background(), readerAlways(gh), repos, retryTickNow(), 2, nil)
 
 	if len(cands) != 1 || cands[0].Issue.Number != 44 {
 		t.Fatalf("the readable candidate must survive: %+v", cands)
@@ -237,7 +237,7 @@ func TestCollectRetries_SkipReasons_Table(t *testing.T) {
 
 			in := githubRepoInput(tc.issue)
 			in.PRs = tc.prs
-			cands, skips := collectRetries(context.Background(), gh,
+			cands, skips := collectRetries(context.Background(), readerAlways(gh),
 				[]dispatch.RepoInput{in}, retryMarkerAt.Add(2*time.Hour), 2, nil)
 
 			if len(cands) != 0 {
@@ -842,7 +842,7 @@ func TestApplyDecisions_RetryInDryRunLane_NoWritesCounterAdvances(t *testing.T) 
 		Owner: "freaxnx01", Repo: "game-a", Issue: forge.Issue{Number: 1}, Lane: lane,
 		Retry: true, RetryReason: "rate_limit, retries exhausted"}, Dispatch: true}}
 
-	if err := applyDecisions(context.Background(), ds, dispatch.State{}, dispatch.Timing{Now: now}, cfg); err != nil {
+	if err := applyDecisions(context.Background(), ds, dispatch.State{}, dispatch.Timing{Now: now}, cfg, envDispatchClients()); err != nil {
 		t.Fatalf("applyDecisions: %v", err)
 	}
 
@@ -893,7 +893,7 @@ func TestCollectRetries_AtAttemptCap_SkippedWithoutExtraCall(t *testing.T) {
 			markerComment(rateLimitMarker, retryMarkerAt)},
 	}}
 
-	cands, skips := collectRetries(context.Background(), gh,
+	cands, skips := collectRetries(context.Background(), readerAlways(gh),
 		[]dispatch.RepoInput{githubRepoInput(failedIssue(43))}, retryTickNow(), 2, nil)
 
 	if len(cands) != 0 {
@@ -916,7 +916,7 @@ func TestCollectRetries_AtAttemptCapOfConfiguredBot_Skipped(t *testing.T) {
 			markerComment(rateLimitMarker, retryMarkerAt)},
 	}}
 
-	cands, skips := collectRetries(context.Background(), gh,
+	cands, skips := collectRetries(context.Background(), readerAlways(gh),
 		[]dispatch.RepoInput{githubRepoInput(failedIssue(43))}, retryTickNow(), 2, []string{"x[bot]"})
 
 	if len(cands) != 0 {
