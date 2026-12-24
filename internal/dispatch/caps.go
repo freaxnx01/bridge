@@ -35,6 +35,7 @@ type Counts struct {
 // ApplyCaps walks an ordered candidate list and marks each one dispatch or
 // skip, tightening bounds as it goes:
 //
+//	weekly      — the account's remaining weekly Claude allowance (every window)
 //	budget      — the operator's remaining subscription headroom (daytime only)
 //	lane        — a lane's own dispatch ceiling for its current window occurrence
 //	nightly     — bounds unattended spend, which the WIP cap alone cannot
@@ -48,9 +49,11 @@ type Counts struct {
 // nightly, budget) exactly as it found it, so the observation week never
 // throttles the lanes it is meant to observe.
 //
-// The budget rung is checked first because it is the only bound protecting the
-// human rather than the machine: once the window is spent, nothing else about
-// the candidate matters.
+// The weekly gate is checked first and the budget rung second, because they
+// are the bounds protecting the human rather than the machine: once the
+// allowance is spent, nothing else about the candidate matters. Weekly leads
+// the two because hitting it costs days where the session window costs hours,
+// and unlike the rung it binds every window, every lane and every retry.
 func ApplyCaps(ordered []Candidate, cfg Config, counts Counts, budget BudgetState) []Decision {
 	perRepo := make(map[string]int, len(counts.OpenPRsByRepo))
 	for k, v := range counts.OpenPRsByRepo {
@@ -82,6 +85,11 @@ func ApplyCaps(ordered []Candidate, cfg Config, counts Counts, budget BudgetStat
 			inFlight += dryRepo[c.Repo]
 		}
 		switch {
+		case budget.Weekly.Enabled && budget.Weekly.Unknown:
+			out = append(out, Decision{Candidate: c, Reason: "weekly-unknown"})
+		case budget.Weekly.Exhausted():
+			out = append(out, Decision{Candidate: c, Reason: fmt.Sprintf("weekly-exhausted %.1f%%/%.1f%%",
+				budget.Weekly.UsedPercent, budget.Weekly.Cap*100)})
 		case budget.Enabled && budget.Unknown:
 			out = append(out, Decision{Candidate: c, Reason: "budget-unknown"})
 		case budget.Enabled && spent+budget.PerRunUSD > budget.LimitUSD:

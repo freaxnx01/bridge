@@ -29,6 +29,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alone, the same for GitHub and Forgejo: `active`, `awaiting_manual_test` (open,
   every issue closed) or `verified` (closed). Not shown anywhere yet; the WebUI
   rendering is #242. (#180)
+- **Weekly quota gate** for `bridge dispatch`: `budget.weekly_cap` in
+  `dispatch.json` is the share of the account's weekly Claude allowance at
+  which every dispatch stops. The figure is `seven_day.utilization` from
+  Anthropic's OAuth usage endpoint, read with the token Claude Code stores in
+  `~/.claude/.credentials.json` — bridge reads that file and never refreshes or
+  rewrites it. Unlike the session rung, the gate applies in **every** acting
+  window (night included), to every lane and to retries, and is checked before
+  every other bound. It is **off by default**: with `weekly_cap` unset bridge
+  reads no credential and makes no network call. Skip reasons are
+  `weekly-exhausted <used>%/<cap>%` and, when the figure cannot be read or the
+  cap is outside `0`–`1`, `weekly-unknown` — the gate fails closed. `bridge
+  dispatch status` prints the reading next to the session window and `--json`
+  carries it. (#320)
 - Per-instance **repo scope** for `bridge serve`:
   `~/.config/bridge-serve/repos.json` holds `{"scope": {"exclude": [...],
   "include": [...]}}` with `path.Match` globs over `forge:owner/name` keys. A

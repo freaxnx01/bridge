@@ -44,16 +44,22 @@ type Schedule struct {
 	Windows []Window `json:"windows"`
 }
 
-// Budget configures the usage-budget rung. Every value is a calibrated proxy:
-// no API reports how much of the 5h subscription window is left, so trailing
-// consumption is summed in USD-equivalent against WindowBudgetUSD, which is
-// pinned empirically against /usage.
+// Budget configures the usage-budget rung. Every value except WeeklyCap is a
+// calibrated proxy: no API reports how much of the 5h subscription window is
+// left, so trailing consumption is summed in USD-equivalent against
+// WindowBudgetUSD, which is pinned empirically against /usage.
 type Budget struct {
 	WindowHours     float64               `json:"window_hours"`
 	WindowBudgetUSD float64               `json:"window_budget_usd"`
 	DaytimeCap      float64               `json:"daytime_cap"`
 	MeanRunCostUSD  float64               `json:"mean_run_cost_usd"`
 	Pricing         map[string]usage.Rate `json:"pricing,omitempty"`
+	// WeeklyCap is the share of the account's weekly Claude allowance at which
+	// every dispatch stops, e.g. 0.80. It is the one value here that is not a
+	// calibrated proxy: the figure it bounds is the account's own, read from
+	// the usage endpoint. Zero turns the gate off, which is the default — a
+	// host with no Claude login must keep dispatching.
+	WeeklyCap float64 `json:"weekly_cap,omitempty"`
 }
 
 // UsageView configures the cockpit's weekly subscription-usage view and
