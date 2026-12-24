@@ -430,6 +430,67 @@ func TestBuildRepoMeta_RefWithoutTopicsKeepsCachedOnes(t *testing.T) {
 	}
 }
 
+// TestMergeRefIntoMeta_EmptyField_ClearsOnlyWhenForgeReportsIt guards #321: an
+// empty field is authoritative only for a forge whose list API reports it, so a
+// description or topic cleared on GitHub is evicted instead of sticking forever.
+func TestMergeRefIntoMeta_EmptyField_ClearsOnlyWhenForgeReportsIt(t *testing.T) {
+	prev := core.RepoMeta{
+		Description: "old description",
+		Topics:      []string{"stale-topic"},
+	}
+	tests := []struct {
+		forge           string
+		wantDescription string
+		wantTopics      []string
+	}{
+		{forge: "github", wantDescription: "", wantTopics: nil},
+		{forge: "GitHub", wantDescription: "", wantTopics: nil},
+		{forge: "gitlab", wantDescription: "", wantTopics: []string{"stale-topic"}},
+		{forge: "forgejo", wantDescription: "", wantTopics: []string{"stale-topic"}},
+		{forge: "ado", wantDescription: "old description", wantTopics: []string{"stale-topic"}},
+		{forge: "bitbucket", wantDescription: "old description", wantTopics: []string{"stale-topic"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.forge, func(t *testing.T) {
+			ref := forge.RepoRef{Forge: tt.forge, Owner: "acme", Name: "bridge", DefaultBranch: "main"}
+
+			got := mergeRefIntoMeta(prev, ref, time.Unix(1789000000, 0))
+
+			if got.Description != tt.wantDescription {
+				t.Errorf("Description = %q, want %q", got.Description, tt.wantDescription)
+			}
+			if len(got.Topics) != len(tt.wantTopics) || (len(tt.wantTopics) > 0 && got.Topics[0] != tt.wantTopics[0]) {
+				t.Errorf("Topics = %+v, want %+v", got.Topics, tt.wantTopics)
+			}
+		})
+	}
+}
+
+// TestBuildRepoMeta_GithubRefClearedFields_ClearsCachedOnes is the end-to-end
+// counterpart: GitHub reports both fields, so a ref carrying neither means the
+// repo genuinely has neither and the cached values must go.
+func TestBuildRepoMeta_GithubRefClearedFields_ClearsCachedOnes(t *testing.T) {
+	root := t.TempDir()
+	mustMkRepo(t, root, "github/acme/public/bridge")
+	existing := map[string]core.RepoMeta{
+		"github/acme/public/bridge": {Description: "gone on github", Topics: []string{"removed"}},
+	}
+	refs := []forge.RepoRef{{Forge: "github", Owner: "acme", Name: "bridge", DefaultBranch: "main"}}
+
+	got, err := buildRepoMeta([]string{root}, refs, existing, time.Unix(1789000000, 0))
+	if err != nil {
+		t.Fatalf("buildRepoMeta: %v", err)
+	}
+
+	entry := got["github/acme/public/bridge"]
+	if entry.Description != "" {
+		t.Errorf("Description = %q, want cleared (GitHub reports descriptions)", entry.Description)
+	}
+	if len(entry.Topics) != 0 {
+		t.Errorf("Topics = %+v, want cleared (GitHub reports topics)", entry.Topics)
+	}
+}
+
 func TestBuildRepoMeta_UnreadableRoot_ReturnsError(t *testing.T) {
 	root := mustUnreadableForgeRoot(t)
 

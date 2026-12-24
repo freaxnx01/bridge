@@ -144,10 +144,33 @@ func buildRepoMeta(roots []string, refs []forge.RepoRef, existing map[string]cor
 	return out, nil
 }
 
+// reportsDescription reports whether the forge's ListRepos fills Description,
+// which makes an empty description authoritative rather than "not fetched".
+// GitHub, GitLab and Forgejo do (internal/forge/github.go, gitlab.go,
+// forgejo.go); ADO and any forge not listed here do not.
+func reportsDescription(forgeName string) bool {
+	switch strings.ToLower(forgeName) {
+	case "github", "gitlab", "forgejo":
+		return true
+	default:
+		return false
+	}
+}
+
+// reportsTopics reports whether the forge's ListRepos fills Topics, which makes
+// an empty topic list authoritative rather than "not fetched". Only GitHub does
+// (internal/forge/github.go); GitLab and Forgejo leave Topics unset even though
+// their APIs carry them.
+func reportsTopics(forgeName string) bool {
+	return strings.ToLower(forgeName) == "github"
+}
+
 // mergeRefIntoMeta overlays the ref's fields onto the previously cached entry.
-// A field the ref does not carry keeps its cached value: only GitHub populates
-// every field, so a plain overwrite would blank a GitLab/Forgejo clone's topics
-// or an ADO clone's description on the first refresh.
+// A field the ref's forge cannot report keeps its cached value, so a plain
+// overwrite cannot blank a GitLab/Forgejo clone's topics or an ADO clone's
+// description. A field the forge does report is taken verbatim, empty included,
+// so a description or topic cleared on the forge is evicted from the cache
+// instead of matching keyword lookups forever (#321).
 func mergeRefIntoMeta(prev core.RepoMeta, ref forge.RepoRef, now time.Time) core.RepoMeta {
 	merged := core.RepoMeta{
 		Description:   ref.Description,
@@ -159,10 +182,10 @@ func mergeRefIntoMeta(prev core.RepoMeta, ref forge.RepoRef, now time.Time) core
 		// untouched so a clone-time upsert cannot claim a full refresh.
 		RefreshedAt: prev.RefreshedAt,
 	}
-	if merged.Description == "" {
+	if merged.Description == "" && !reportsDescription(ref.Forge) {
 		merged.Description = prev.Description
 	}
-	if len(merged.Topics) == 0 {
+	if len(merged.Topics) == 0 && !reportsTopics(ref.Forge) {
 		merged.Topics = prev.Topics
 	}
 	if merged.DefaultBranch == "" {
