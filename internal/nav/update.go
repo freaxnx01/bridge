@@ -13,6 +13,7 @@ import (
 
 	"github.com/freaxnx01/bridge/internal/agents"
 	"github.com/freaxnx01/bridge/internal/core"
+	"github.com/freaxnx01/bridge/internal/forge"
 	"github.com/freaxnx01/bridge/internal/launcher"
 	"github.com/freaxnx01/bridge/internal/worktree"
 )
@@ -37,10 +38,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.remoteRepos = msg.rows
 		m.archived = msg.archived
 		m.remoteState = loadOK
+		m.remoteAuth = "" // every forge answered: a token fixed since the last try stops being flagged
 		m = m.normalizeForgeFilter()
 		m = m.clampPickerCursors()
 		return m, m.issueCountCmds(msg.rows)
 	case remoteErrMsg:
+		// A rejected token is not an outage: the Repos title says which one,
+		// whether or not other forges answered.
+		m.remoteAuth = authNotice(msg.err)
 		if len(msg.rows) > 0 {
 			// Partial success: at least one forge loaded. Show the fresh rows
 			// rather than discarding them; the cache would only be staler.
@@ -279,6 +284,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+// authNotice renders the forges that rejected their token out of a refresh
+// error: the first one in full — it already names the forge, the owner, the
+// host and the .envrc to fix — and a count of the rest, so the notice stays
+// one line whatever went wrong. An error no forge rejected a token for (an
+// outage, an unreadable root) yields "", leaving the generic title in place.
+func authNotice(err error) string {
+	failures := forge.AuthFailures(err)
+	if len(failures) == 0 {
+		return ""
+	}
+	notice := failures[0].Error()
+	if rest := len(failures) - 1; rest > 0 {
+		notice += fmt.Sprintf(" (+%d more)", rest)
+	}
+	return notice
+}
+
 // dirtyCmds fires a gitDirty Cmd per dashboard row.
 func (m Model) dirtyCmds() tea.Cmd {
 	cmds := make([]tea.Cmd, 0, len(m.dashRows))
@@ -480,6 +502,7 @@ func (m Model) updatePicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// from focusFilter — where the picker starts and a bare 'r' has to stay
 		// typeable for filtering.
 		m.remoteState = loadPending
+		m.remoteAuth = ""
 		return m, m.refreshRemoteCmd()
 	}
 
@@ -649,6 +672,7 @@ func (m Model) updatePicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.filter.Focus()
 	case "r":
 		m.remoteState = loadPending
+		m.remoteAuth = ""
 		return m, m.refreshRemoteCmd()
 	case "ctrl+n":
 		if m.cfg.CreateRepo != nil {
