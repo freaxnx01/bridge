@@ -239,7 +239,7 @@ func TestNewPreviewTick_WeeklyBelowCap_Dispatches(t *testing.T) {
 		}},
 	}}
 
-	tick, err := newPreviewTick(fetchWeeklyQuota)(context.Background(), repos)
+	tick, err := newPreviewTick(fetchWeeklyQuota, envOnlyLookup)(context.Background(), repos)
 	if err != nil {
 		t.Fatalf("newPreviewTick: %v", err)
 	}

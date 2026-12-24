@@ -20,8 +20,9 @@ type ownerTokenLookup func(roots []string, owner string) (string, bool)
 type ownerClient struct {
 	gh *forge.GithubClient
 	// newOwner says the token came from the owner's own .envrc and differs from
-	// the one dispatch.env carries. That is exactly the account dispatch could
-	// not see before, so its repos are opt-in (#498).
+	// the one dispatch.env carries. It compares tokens, not accounts: a second
+	// PAT of the same account counts too. Such an owner's repos are opt-in
+	// (#498).
 	newOwner bool
 }
 

@@ -185,7 +185,7 @@ func cockpitSources(resolve clientResolver, bots []string, reloader *scope.Reloa
 			state, err := dispatch.ReadState(dispatchStatePath())
 			return err == nil && state.Paused
 		},
-		Preview: newPreviewTick(memoWeekly(fetchWeeklyQuota, weeklyPreviewTTL, time.Now)),
+		Preview: newPreviewTick(memoWeekly(fetchWeeklyQuota, weeklyPreviewTTL, time.Now), productionPreviewLookup),
 	}
 }
 
@@ -205,7 +205,11 @@ const weeklyPreviewTTL = time.Minute
 // a comment read per candidate, which an open board endpoint must not spend on
 // a 10-minute timer. Retries lead the real tick's order, so the preview is the
 // dispatch pass alone.
-func newPreviewTick(fetch fetchWeekly) func(ctx context.Context, repos []dispatch.RepoInput) (dispatch.Tick, error) {
+//
+// lookupIn is the per-owner token lookup, run under the env the timer tick
+// sees (see previewDispatchClients); tests hand in a fake so no test reaches
+// the real repos tree through direnv.
+func newPreviewTick(fetch fetchWeekly, lookupIn previewTokenLookup) func(ctx context.Context, repos []dispatch.RepoInput) (dispatch.Tick, error) {
 	return func(ctx context.Context, repos []dispatch.RepoInput) (dispatch.Tick, error) {
 		cfg, err := loadDispatchConfig()
 		if err != nil {
@@ -218,9 +222,13 @@ func newPreviewTick(fetch fetchWeekly) func(ctx context.Context, repos []dispatc
 
 		now := time.Now()
 		// The preview shows what a tick would decide, so it applies the same
-		// opt-in filter: a newly reachable owner's unlisted repos are not
-		// candidates and must not read as ones the board is about to dispatch.
-		clients := dispatchClientsFromEnv()
+		// opt-in filter, judged against the same dispatch.env token the tick
+		// is: a newly reachable owner's unlisted repos are not candidates and
+		// must not read as ones the board is about to dispatch.
+		clients, err := previewDispatchClients(lookupIn)
+		if err != nil {
+			return dispatch.Tick{}, fmt.Errorf("dispatch env: %w", err)
+		}
 		repos = optedInRepos(clients, cfg.Lanes, repos)
 		gate := resolveGate(ctx, clients, repos, cfg.Lanes, now)
 		usedUSD, usedKnown := previewBudget(cfg, dispatch.NextActingInstant(cfg, now), now)
