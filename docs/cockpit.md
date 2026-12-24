@@ -392,7 +392,9 @@ while the old data stays on the board. To spare the GitHub rate limit:
 
 All JSON. Every route below needs `BRIDGE_API_TOKEN` as
 `Authorization: Bearer <token>`, and answers `503` when the token is unset.
-Only the page itself and `GET /api/events` are open (see Auth).
+Only the page itself and `GET /api/events` are open. Which routes additionally
+require an `Origin` on the allowlist, and which accept a missing one, is in
+**Auth**.
 
 ### `GET /api/pipeline`
 
@@ -660,6 +662,82 @@ forge fan-out" rule.
 | 502 | `forge call failed` (the forge detail is in the server log, never in the body) |
 | 503 | `BRIDGE_API_TOKEN` is not set (the diff fails closed, like the writes) |
 
+### `GET /api/milestones?forge=<forge>&repo=owner/name`
+
+The milestones of one repo: every **open** one, plus the **closed** ones the
+forge still counts open items in — those still hold issues to carry over.
+`forge` is part of the request because the same `owner/name` can be cloned
+from GitHub and from Forgejo, and only the one asked for is read.
+
+Guarded like `GET /api/overview` (see **Auth**): it resolves the owner's own
+token and can name private repos' milestones, so it needs the bearer.
+
+```json
+{"milestones": [{"number": 1, "title": "v1", "state": "open",
+                 "due_on": "2026-12-31T00:00:00Z",
+                 "open_issues": 5, "closed_issues": 12}]}
+```
+
+`number` is GitHub's milestone number and Forgejo's milestone id — whichever
+the forge's issues API takes. `due_on` is absent when the milestone has none.
+`open_issues` is the forge's own count and **includes open pull requests**, so
+it can be higher than the number of issues a close would move. Empty is `[]`,
+never `null`.
+
+| Status | Meaning |
+|---|---|
+| 400 | `forge` empty, or `repo` not `owner/name` |
+| 401 / 403 / 503 | Bearer, `Origin`, or `BRIDGE_API_TOKEN` not set |
+| 404 | `unknown repo` — not a clone this instance knows on that forge |
+| 405 | Wrong method (`Allow: GET`) |
+| 422 | `no token for this owner`, or `milestones are not supported for this forge` |
+| 502 | `forge call failed` (the forge detail is in the server log, never in the body) |
+
+### `POST /api/milestones/close`
+
+Moves a milestone's open issues to another milestone and then closes it.
+
+```json
+{"forge": "github", "repo": "owner/name", "milestone": 1, "target": 6}
+```
+
+`target` is optional: without it the open milestone titled `backlog` (any
+case) is used. A `backlog` that does not exist is **never created** — the
+request is refused instead. Guarded like the pipeline actions: token
+configured, bearer, and an `Origin` on the allowlist.
+
+**Issues move first, the milestone is closed last.** The first failed move
+stops the run and leaves the milestone open, so running the same request again
+continues where it stopped: the issues that already moved are no longer in the
+source. A milestone that is already closed but still holds open issues is
+emptied the same way, without being closed again. **Open pull requests keep
+their milestone** — only issues move.
+
+A run is detached from the request with its own two-minute limit, so closing
+the browser tab does not strand it halfway. Afterwards — also after a partial
+failure — the repo is re-collected in the background. One close runs per repo
+at a time.
+
+```json
+{"moved": [287, 321], "target": "backlog", "closed": true}
+```
+
+`moved` is `[]` and `target` is `""` when nothing had to move; `closed` is
+always `true` on success.
+
+| Status | Meaning |
+|---|---|
+| 400 | Invalid JSON, `forge` empty, `repo` not `owner/name`, `milestone` not positive, or `target` negative |
+| 401 / 403 / 503 | Bearer, `Origin`, or `BRIDGE_API_TOKEN` not set |
+| 404 | `unknown repo`, or `milestone not found` |
+| 405 | Wrong method (`Allow: POST`) |
+| 409 | The target is closed, missing or the source itself; no `backlog` and none given; or a close is already running for this repo |
+| 422 | `no token for this owner`, or `milestones are not supported for this forge` |
+| 502 | The forge failed. After a partial run the message says how many issues moved and what failed, and that running it again continues |
+
+Nothing is written for a `400`, `404` or `409`: the checks all run before the
+first move.
+
 ### SSE
 
 `GET /api/events` emits `pipeline-updated` whenever the board changes and
@@ -699,8 +777,8 @@ That is every route the server serves, except the two named open ones:
 
 | Route | Guard |
 |---|---|
-| `/api/tools/*`, `GET`/`POST /api/repos`, `GET /api/repos/{owner}/{name}`, `POST /api/capture/{idea,issue}`, `GET /api/agents`, `GET /api/pipeline`, `GET /api/inbox`, `GET /api/inbox/{owner}/{repo}/{n}`, `GET /api/dispatch/*`, `GET /api/usage/weekly`, `GET /api/overview` | token configured + bearer + allowed `Origin` if one is present |
-| `POST /api/pipeline/{refresh,enrich,dispatch,clear-lock,clear-reenrich}`, `POST /api/inbox/merge` | token configured + bearer + an `Origin` on the allowlist, which these **require** |
+| `/api/tools/*`, `GET`/`POST /api/repos`, `GET /api/repos/{owner}/{name}`, `POST /api/capture/{idea,issue}`, `GET /api/agents`, `GET /api/pipeline`, `GET /api/inbox`, `GET /api/inbox/{owner}/{repo}/{n}`, `GET /api/dispatch/*`, `GET /api/usage/weekly`, `GET /api/overview`, `GET /api/milestones` | token configured + bearer + allowed `Origin` if one is present |
+| `POST /api/pipeline/{refresh,enrich,dispatch,clear-lock,clear-reenrich}`, `POST /api/inbox/merge`, `POST /api/milestones/close` | token configured + bearer + an `Origin` on the allowlist, which these **require** |
 | `GET /api/inbox/diff` | token configured + bearer, and no `Origin` check at all |
 | `GET /api/events`, `/` and the page assets | open |
 
@@ -714,8 +792,10 @@ That is every route the server serves, except the two named open ones:
   too — `POST /api/repos`, `POST /api/capture/{idea,issue}` and, under
   `--allow-writes`, `POST /api/tools/put_file` — even though they change state:
   their callers are FlowHub and scripts, which send no `Origin` at all. Only
-  the pipeline actions and `POST /api/inbox/merge` **require** one; the page is
-  their only caller. The bearer is what defends the lenient routes — it lives
+  the pipeline actions, `POST /api/inbox/merge` and
+  `POST /api/milestones/close` **require** one; the page is their only caller.
+  `GET /api/milestones` sits in the first row for the same reason as
+  `GET /api/overview`: it reads private repos live with the owner's token. The bearer is what defends the lenient routes — it lives
   in the page's `localStorage` and is never attached to a cross-site request —
   so a new write route added to that row inherits no `Origin` check worth
   relying on.
