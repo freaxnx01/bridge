@@ -243,3 +243,18 @@ describe('App — Dispatcher area', () => {
     expect(await screen.findByText('No dispatch ticks recorded yet.')).toBeTruthy()
   })
 })
+
+describe('App — Milestones area', () => {
+  beforeEach(() => {
+    window.location.hash = ''
+  })
+
+  it('shows the Milestones area with its nav link marked current and the repo filter bar', async () => {
+    const { default: App } = await import('./App.svelte')
+    render(App)
+    await go('#milestones')
+    expect(screen.getByText('Pick a repo to see its milestones.')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Milestones' }).getAttribute('aria-current')).toBe('page')
+    expect(screen.getByRole('button', { name: 'All repos ▾' })).toBeTruthy()
+  })
+})

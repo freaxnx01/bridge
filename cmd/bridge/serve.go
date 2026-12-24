@@ -155,16 +155,17 @@ func registerOverviewRoute(mux *http.ServeMux, h http.Handler, token string, ori
 // apiRoutes are the raw, unguarded handlers registerAPIRoutes mounts. They are
 // passed in rather than built there so a test can drive the real registration.
 type apiRoutes struct {
-	Overview http.Handler
-	Repos    http.Handler
-	Capture  http.Handler
-	Tools    http.Handler
-	Agents   http.Handler
-	Dispatch http.Handler
-	Pipeline http.Handler
-	Inbox    *api.InboxHandler
-	Diff     *api.DiffHandler
-	Usage    *api.UsageHandler
+	Overview   http.Handler
+	Repos      http.Handler
+	Capture    http.Handler
+	Tools      http.Handler
+	Agents     http.Handler
+	Dispatch   http.Handler
+	Pipeline   http.Handler
+	Inbox      *api.InboxHandler
+	Diff       *api.DiffHandler
+	Usage      *api.UsageHandler
+	Milestones *api.MilestonesHandler
 }
 
 // registerAPIRoutes mounts the whole /api surface on mux. It is the single
@@ -208,6 +209,7 @@ func registerAPIRoutes(mux *http.ServeMux, r apiRoutes, token string, origins or
 	registerOverviewRoute(mux, r.Overview, token, origins)
 	registerInboxRoutes(mux, r.Inbox, r.Diff, token, origins)
 	registerUsageRoutes(mux, r.Usage, token, origins)
+	registerMilestoneRoutes(mux, r.Milestones, token, origins)
 }
 
 func runServe(cmd *cobra.Command, _ []string) error {
@@ -330,6 +332,10 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		Inbox:    inboxH,
 		Diff:     diffH,
 		Usage:    newUsageHandler(),
+		Milestones: newMilestonesHandler(reposWithMeta, clients, func(owner, name string) {
+			// On the server ctx: the refresh must outlive the request.
+			go collector.CollectRepo(ctx, owner, name)
+		}),
 	}, apiToken, origins)
 
 	// Broadcast overview-updated every 10s so connected clients stay live.

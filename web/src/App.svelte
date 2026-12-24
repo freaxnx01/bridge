@@ -6,6 +6,7 @@
   import TokenDialog from './lib/components/TokenDialog.svelte';
   import Inbox from './routes/Inbox.svelte';
   import Pipeline from './routes/Pipeline.svelte';
+  import Milestones from './routes/Milestones.svelte';
   import Dispatcher from './routes/Dispatcher.svelte';
   import Stats from './routes/Stats.svelte';
   import { pipeline } from './lib/stores/pipeline.js';
@@ -85,6 +86,8 @@
     <Inbox detail={route.detail} />
   {:else if area === 'pipeline'}
     <Pipeline />
+  {:else if area === 'milestones'}
+    <Milestones />
   {:else if area === 'dispatcher'}
     <Dispatcher />
   {:else if area === 'stats'}

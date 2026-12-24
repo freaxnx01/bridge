@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Cockpit **Milestones** area (`#milestones`) and `POST /api/milestones/close`:
+  close a milestone and move its open issues to another one, `backlog` by
+  default, on GitHub and Forgejo. Issues move first and the milestone is closed
+  last, so a run that fails halfway can simply be repeated. Open pull requests
+  keep their milestone. (#361)
 - `forge.Milestone.Lifecycle()` derives a milestone's state from forge signals
   alone, the same for GitHub and Forgejo: `active`, `awaiting_manual_test` (open,
   every issue closed) or `verified` (closed). Not shown anywhere yet; the WebUI

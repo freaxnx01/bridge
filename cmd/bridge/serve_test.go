@@ -13,7 +13,9 @@ import (
 	"github.com/freaxnx01/bridge/internal/cockpit"
 	"github.com/freaxnx01/bridge/internal/core"
 	"github.com/freaxnx01/bridge/internal/dispatch"
+	"github.com/freaxnx01/bridge/internal/forge"
 	imcp "github.com/freaxnx01/bridge/internal/mcp"
+	"github.com/freaxnx01/bridge/internal/milestone"
 	"github.com/freaxnx01/bridge/internal/usage"
 )
 
@@ -534,6 +536,12 @@ func fakeAPIRoutes() apiRoutes {
 		},
 		Diff:  diffNoop(),
 		Usage: usageNoop(),
+		Milestones: &api.MilestonesHandler{
+			List: func(context.Context, api.MilestoneRepo) ([]forge.Milestone, error) { return nil, nil },
+			Close: func(context.Context, api.MilestoneCloseRequest) (milestone.Result, error) {
+				return milestone.Result{}, nil
+			},
+		},
 	}
 }
 
@@ -568,6 +576,7 @@ func TestAPIRoutes_DataRoutesNeedTheToken(t *testing.T) {
 		{http.MethodGet, "/api/dispatch/history"},
 		{http.MethodGet, "/api/dispatch/ticks/x"},
 		{http.MethodGet, "/api/usage/weekly"},
+		{http.MethodGet, "/api/milestones?forge=github&repo=o/r"},
 	}
 	cases := []struct {
 		name, token, origin, auth string

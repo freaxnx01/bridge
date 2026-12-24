@@ -912,6 +912,39 @@ func TestForgejoSetMilestone(t *testing.T) {
 	}
 }
 
+func TestForgejoCloseMilestone_PatchesStateOnly(t *testing.T) {
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "PATCH" || r.URL.Path != "/api/v1/repos/o/r/milestones/12" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		_, _ = w.Write([]byte(`{"id":12,"title":"v1","state":"closed"}`))
+	}))
+	defer srv.Close()
+
+	m, err := NewForgejoClient("T", srv.URL).CloseMilestone(context.Background(), "o", "r", 12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotBody) != 1 || gotBody["state"] != "closed" {
+		t.Errorf("body: %+v, want only state=closed", gotBody)
+	}
+	if m.Number != 12 || m.Title != "v1" || m.State != "closed" {
+		t.Errorf("milestone: %+v", m)
+	}
+}
+
+func TestForgejoCloseMilestone_ForgeRefuses_ReturnsError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+	if _, err := NewForgejoClient("T", srv.URL).CloseMilestone(context.Background(), "o", "r", 12); err == nil {
+		t.Fatal("want an error on 403")
+	}
+}
+
 func TestForgejoListOpenIssuesInMilestone_SendsIDFilter(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()

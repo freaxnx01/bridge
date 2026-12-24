@@ -32,6 +32,7 @@
       Inbox{#if inboxCount > 0}<span class="badge">{inboxCount}</span>{/if}
     </a>
     <a class="nav" href="#pipeline" aria-current={area === 'pipeline' ? 'page' : undefined} class:active={area === 'pipeline'}>Pipeline</a>
+    <a class="nav" href="#milestones" aria-current={area === 'milestones' ? 'page' : undefined} class:active={area === 'milestones'}>Milestones</a>
     <a class="nav" href="#dispatcher" aria-current={area === 'dispatcher' ? 'page' : undefined} class:active={area === 'dispatcher'}>Dispatcher</a>
     <a class="nav" href="#stats" aria-current={area === 'stats' ? 'page' : undefined} class:active={area === 'stats'}>Stats</a>
     {#each placeholders as name (name)}
