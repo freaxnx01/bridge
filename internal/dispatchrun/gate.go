@@ -36,14 +36,16 @@ type laneGateEntry struct {
 	CheckedAt  time.Time `json:"checked_at"`
 }
 
-// laneGateCache is the on-disk memo of each repo's gate reading.
+// laneGateCache is the on-disk memo of each repo's gate reading, keyed by
+// dispatch.RepoKey. An entry an older bridge wrote under the bare name simply
+// misses, which costs one fetch and answers for the right owner.
 type laneGateCache struct {
 	Repos map[string]laneGateEntry `json:"repos"`
 }
 
 // fresh returns a cached reading and whether it is still inside the TTL.
-func (c laneGateCache) fresh(repo string, now time.Time) (bool, bool) {
-	e, ok := c.Repos[repo]
+func (c laneGateCache) fresh(key string, now time.Time) (bool, bool) {
+	e, ok := c.Repos[key]
 	if !ok || now.Sub(e.CheckedAt) >= laneGateTTL {
 		return false, false
 	}
@@ -93,8 +95,12 @@ func ResolveGate(ctx context.Context, repos []dispatch.RepoInput, lanes []dispat
 		if !dispatch.AnyAutonomousLaneMatches(lanes, r.Owner, r.Name) {
 			continue
 		}
-		if v, ok := cache.fresh(r.Name, now); ok {
-			gate[r.Name] = v
+		// Keyed per owner: two accounts' same-named repos carry their own
+		// agent.yml, and sharing one verdict would let one opt the other into
+		// unattended merge.
+		key := dispatch.RepoKey(r.Owner, r.Name)
+		if v, ok := cache.fresh(key, now); ok {
+			gate[key] = v
 			continue
 		}
 		content, found, err := fetch(ctx, r.Owner, r.Name)
@@ -102,13 +108,13 @@ func ResolveGate(ctx context.Context, repos []dispatch.RepoInput, lanes []dispat
 			// Deliberately not cached: one failed request must not pin a repo
 			// out of its lane for the whole TTL.
 			slog.Warn("dispatch: cannot read agent.yml — repo falls back to human review",
-				"repo", r.Name, "error", err)
-			gate[r.Name] = false
+				"owner", r.Owner, "repo", r.Name, "error", err)
+			gate[key] = false
 			continue
 		}
 		v := found && agentYAMLOptsIntoAIMerge(content)
-		gate[r.Name] = v
-		cache.Repos[r.Name] = laneGateEntry{Autonomous: v, CheckedAt: now}
+		gate[key] = v
+		cache.Repos[key] = laneGateEntry{Autonomous: v, CheckedAt: now}
 		changed = true
 	}
 

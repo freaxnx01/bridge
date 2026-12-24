@@ -115,17 +115,17 @@ func TestResolveGate_EveryFailureMode_AnswersFalse(t *testing.T) {
 	gate := ResolveGate(context.Background(), repos, lanes, now, fetch, path)
 
 	want := map[string]bool{
-		"game-wired":   true,
-		"game-unwired": false,
-		"game-absent":  false,
-		"game-broken":  false,
+		"freaxnx01/game-wired":   true,
+		"freaxnx01/game-unwired": false,
+		"freaxnx01/game-absent":  false,
+		"freaxnx01/game-broken":  false,
 	}
 	for repo, w := range want {
 		if gate[repo] != w {
 			t.Errorf("%s: got %v want %v", repo, gate[repo], w)
 		}
 	}
-	if _, ok := gate["bridge"]; ok {
+	if _, ok := gate["freaxnx01/bridge"]; ok {
 		t.Errorf("no autonomous lane claims bridge, so it must not be fetched or answered: %+v", gate)
 	}
 	if slices.Contains(fetched, "bridge") {
@@ -135,10 +135,10 @@ func TestResolveGate_EveryFailureMode_AnswersFalse(t *testing.T) {
 	// A transient error must not be cached: the repo would then be pinned out
 	// of the lane for the whole TTL over one failed request.
 	cache := loadLaneGateCache(path)
-	if _, ok := cache.fresh("game-broken", now); ok {
+	if _, ok := cache.fresh(dispatch.RepoKey("freaxnx01", "game-broken"), now); ok {
 		t.Error("a failed fetch must not write a cache entry")
 	}
-	if v, ok := cache.fresh("game-wired", now); !ok || !v {
+	if v, ok := cache.fresh(dispatch.RepoKey("freaxnx01", "game-wired"), now); !ok || !v {
 		t.Errorf("a successful read must be cached: v=%v ok=%v", v, ok)
 	}
 }
@@ -148,7 +148,7 @@ func TestResolveGate_FreshCacheEntry_IsServedWithoutFetching(t *testing.T) {
 	lanes := []dispatch.Lane{{Name: "auto", Repos: []string{"game-*"}, Autonomous: true}}
 	path := filepath.Join(t.TempDir(), "lane-gate.json")
 	if err := saveLaneGateCache(path, laneGateCache{Repos: map[string]laneGateEntry{
-		"game-wired": {Autonomous: true, CheckedAt: now.Add(-time.Hour)},
+		dispatch.RepoKey("freaxnx01", "game-wired"): {Autonomous: true, CheckedAt: now.Add(-time.Hour)},
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,57 @@ func TestResolveGate_FreshCacheEntry_IsServedWithoutFetching(t *testing.T) {
 		[]dispatch.RepoInput{{Forge: "github", Owner: "freaxnx01", Name: "game-wired"}},
 		lanes, now, fetch, path)
 
-	if !gate["game-wired"] {
+	if !gate[dispatch.RepoKey("freaxnx01", "game-wired")] {
 		t.Errorf("cached true must be served: %+v", gate)
+	}
+}
+
+func TestResolveGate_TwoOwnersSameName_ReadEachOwnersPolicy(t *testing.T) {
+	repos := []dispatch.RepoInput{
+		{Forge: "github", Owner: "alice", Name: "foo"},
+		{Forge: "github", Owner: "bob", Name: "foo"},
+	}
+	lanes := []dispatch.Lane{{Name: "auto", Repos: []string{"foo"}, Autonomous: true}}
+	fetch := func(_ context.Context, owner, _ string) ([]byte, bool, error) {
+		if owner == "alice" {
+			return []byte("    with:\n      ai-review-ai-merge: true\n"), true, nil
+		}
+		return []byte("    with:\n      ai-review-ai-merge: false\n"), true, nil
+	}
+
+	gate := ResolveGate(context.Background(), repos, lanes, time.Now(), fetch,
+		filepath.Join(t.TempDir(), "g.json"))
+
+	if !gate[dispatch.RepoKey("alice", "foo")] || gate[dispatch.RepoKey("bob", "foo")] {
+		t.Errorf("gate = %v, want alice/foo true and bob/foo false", gate)
+	}
+}
+
+func TestResolveGate_BareNameCacheEntry_IsRefetched(t *testing.T) {
+	// An entry written by an older bridge is keyed by the bare name. It must
+	// read as a cold start, not as alice/foo's answer.
+	now := time.Date(2026, 9, 21, 12, 0, 0, 0, time.Local)
+	path := filepath.Join(t.TempDir(), "lane-gate.json")
+	if err := saveLaneGateCache(path, laneGateCache{Repos: map[string]laneGateEntry{
+		"foo": {Autonomous: true, CheckedAt: now},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	lanes := []dispatch.Lane{{Name: "auto", Repos: []string{"foo"}, Autonomous: true}}
+	calls := 0
+	fetch := func(_ context.Context, _, _ string) ([]byte, bool, error) {
+		calls++
+		return []byte("    with:\n      ai-review-human-merge: true\n"), true, nil
+	}
+
+	gate := ResolveGate(context.Background(),
+		[]dispatch.RepoInput{{Forge: "github", Owner: "alice", Name: "foo"}},
+		lanes, now, fetch, path)
+
+	if gate[dispatch.RepoKey("alice", "foo")] {
+		t.Errorf("a bare-name cache entry must not answer for alice/foo: %v", gate)
+	}
+	if calls != 1 {
+		t.Errorf("fetch calls = %d, want 1", calls)
 	}
 }
