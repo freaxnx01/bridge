@@ -30,6 +30,30 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case recentMsg:
 		m.mruPaths = msg.paths
 		return m, nil
+	case recentForgottenMsg:
+		if msg.err != nil {
+			m.setStatusError("forget recent failed: " + msg.err.Error())
+			return m, nil // the file is unchanged, so mruPaths must stay as it is
+		}
+		kept := make([]string, 0, len(m.mruPaths))
+		for _, p := range m.mruPaths {
+			if p != msg.path {
+				kept = append(kept, p)
+			}
+		}
+		m.mruPaths = kept
+		m.recentSel = clampInt(m.recentSel, 0, len(m.recentRepos())-1)
+		m.setStatusInfo("forgot " + msg.label)
+		return m.leaveEmptyRecent(), nil
+	case recentClearedMsg:
+		if msg.err != nil {
+			m.setStatusError("clear recent failed: " + msg.err.Error())
+			return m, nil // ditto: nothing was written, so the list stands
+		}
+		m.mruPaths = nil
+		m.recentSel = 0
+		m.setStatusInfo("recent list cleared")
+		return m.leaveEmptyRecent(), nil
 	case sessionsMsg:
 		m.sessions = msg.rows
 		return m, nil
@@ -433,9 +457,31 @@ func (m Model) recentVisible() bool {
 	return m.filter.Value() == "" && len(m.recentRepos()) > 0
 }
 
+// leaveEmptyRecent hands focus back to the filter once the Recent section has
+// no rows left to hold the cursor, so forgetting the last entry never parks it
+// on a section that is no longer drawn.
+func (m Model) leaveEmptyRecent() Model {
+	if m.pickerFocus != focusRecent || m.recentVisible() {
+		return m
+	}
+	m.pickerFocus = focusFilter
+	m.filter.Focus()
+	return m
+}
+
 func (m Model) updatePicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.repoModal != nil {
 		return m.updateRepoModal(msg)
+	}
+	if m.confirmClearRecent {
+		// Ahead of the picker-global switch below: while the prompt is up,
+		// q/esc/ctrl+c mean "cancel", not "quit". Every key is swallowed, so a
+		// stray navigation key cancels without also moving the cursor.
+		m.confirmClearRecent = false
+		if msg.String() == "y" && m.cfg.ClearRecent != nil {
+			return m, clearRecentCmd(m.cfg.ClearRecent)
+		}
+		return m, nil
 	}
 	switch msg.String() {
 	case "q":
@@ -550,6 +596,20 @@ func (m Model) updatePicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "/":
 			m.pickerFocus = focusFilter
 			m.filter.Focus()
+		case "x", "delete":
+			if m.cfg.ForgetRecent == nil {
+				return m, nil
+			}
+			row := rows[clampInt(m.recentSel, 0, len(rows)-1)]
+			return m, forgetRecentCmd(m.cfg.ForgetRecent, row.repo.Path, row.label)
+		case "X":
+			// Clearing the whole list cannot be undone, so X only arms the
+			// prompt; forgetting a single entry needs no confirmation because
+			// opening that repo again brings it straight back.
+			if m.cfg.ClearRecent != nil {
+				m.confirmClearRecent = true
+			}
+			return m, nil
 		case "enter":
 			m.recentSel = clampInt(m.recentSel, 0, len(rows)-1)
 			return m.openRepoRow(rows[m.recentSel])

@@ -260,6 +260,17 @@ type Config struct {
 
 type reposMsg struct{ rows []repoRow }
 type recentMsg struct{ paths []string }
+
+// recentForgottenMsg reports the result of dropping one path from the MRU file.
+// label is the row label captured when the key was pressed, so the status can
+// name the repo after the row is gone.
+type recentForgottenMsg struct {
+	path, label string
+	err         error
+}
+
+// recentClearedMsg reports the result of emptying the MRU file.
+type recentClearedMsg struct{ err error }
 type sessionsMsg struct{ rows []sessionRow }
 type remoteMsg struct {
 	rows     []repoRow
