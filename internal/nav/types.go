@@ -209,7 +209,12 @@ type Config struct {
 	SlotsPath   string // path to slots.json
 	// RecentPath is the MRU file read (read-only) to build the picker's Recent
 	// section. Empty disables the section.
-	RecentPath   string
+	RecentPath string
+	// ForgetRecent removes one repo path from the MRU file RecentPath reads.
+	// Nil disables the x / delete key on a Recent row.
+	ForgetRecent func(path string) error
+	// ClearRecent empties that same MRU file. Nil disables the X key.
+	ClearRecent  func() error
 	DefaultAgent string // BRIDGE_DEFAULT_AGENT ("" => no auto-launch agent; nav uses claude)
 	AgentArgs    []string
 	// Backend is the session backend nav launches into and reads live sessions
@@ -255,6 +260,17 @@ type Config struct {
 
 type reposMsg struct{ rows []repoRow }
 type recentMsg struct{ paths []string }
+
+// recentForgottenMsg reports the result of dropping one path from the MRU file.
+// label is the row label captured when the key was pressed, so the status can
+// name the repo after the row is gone.
+type recentForgottenMsg struct {
+	path, label string
+	err         error
+}
+
+// recentClearedMsg reports the result of emptying the MRU file.
+type recentClearedMsg struct{ err error }
 type sessionsMsg struct{ rows []sessionRow }
 type remoteMsg struct {
 	rows     []repoRow

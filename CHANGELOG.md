@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `bridge nav`: forget a Recent entry (`x` or Delete) or clear the whole Recent
+  list (`X`, then `y` to confirm). Both rewrite the `mru` cache file under its
+  existing lock, so the entry stays gone across restarts; every duplicate line
+  of a forgotten path goes, and the repos themselves are untouched. (#199)
 - Cockpit **Milestones** area (`#milestones`) and `POST /api/milestones/close`:
   close a milestone and move its open issues to another one, `backlog` by
   default, on GitHub and Forgejo. Issues move first and the milestone is closed

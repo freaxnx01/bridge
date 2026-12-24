@@ -31,6 +31,11 @@ type Model struct {
 	showArchived bool            // ctrl+a reveals archived rows; session-local, default false
 	mruPaths     []string        // raw MRU order (from recentMsg); resolved lazily by recentRepos
 	recentSel    int
+	// confirmClearRecent is the armed state of X ("clear the whole Recent
+	// list"): the next key either confirms it (y) or cancels it. It needs its
+	// own field rather than a prompt in m.status, because every key press
+	// clears the status before the handlers run.
+	confirmClearRecent bool
 
 	repo        core.Repo
 	dashRows    []dashRow

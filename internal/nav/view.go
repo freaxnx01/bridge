@@ -331,7 +331,18 @@ func (m Model) viewPicker() string {
 		// into a soft wrap on a narrow terminal.
 		hint += " · esc/^c clear"
 	}
+	if m.pickerFocus == focusRecent && m.cfg.ForgetRecent != nil {
+		// Recent focus only: the hint row has no spare columns (see the
+		// esc/^c note above), and in any other focus x and X are just
+		// characters typed into the filter.
+		hint += " · x forget · X clear all"
+	}
 	hint += " · q quit"
+	if m.confirmClearRecent {
+		// The prompt replaces the hint outright: while it is up, every other
+		// key cancels it rather than doing what the hint advertises.
+		hint = "clear all recent repos? y confirm · any other key cancels"
+	}
 	sections = append(sections, m.hintLine(hint))
 	return strings.Join(sections, "\n")
 }
