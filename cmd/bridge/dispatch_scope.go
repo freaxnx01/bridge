@@ -1,6 +1,29 @@
 package main
 
-import "github.com/freaxnx01/bridge/internal/dispatch"
+import (
+	"fmt"
+	"time"
+
+	"github.com/freaxnx01/bridge/internal/dispatch"
+)
+
+// tickScopeLookback bounds how far back the preview looks for a fetching tick.
+// Past it the timer is not running, and there is no tick to agree with.
+const tickScopeLookback = 7 * 24 * time.Hour
+
+// previewScope narrows the preview's inputs to the newest fetching tick's
+// repos. With no such tick in the lookback the inputs are returned unscoped.
+func previewScope(repos []dispatch.RepoInput, journalDir string, now time.Time) ([]dispatch.RepoInput, error) {
+	records, err := dispatch.ReadJournal(journalDir, now.Add(-tickScopeLookback))
+	if err != nil {
+		return nil, fmt.Errorf("dispatch journal: %w", err)
+	}
+	scope, ok := lastTickRepos(records)
+	if !ok {
+		return repos, nil
+	}
+	return scopeToTick(repos, scope), nil
+}
 
 // lastTickRepos returns the repo set the newest fetching tick decided on: the
 // repos list of the newest record that has one. A tick outside every window,

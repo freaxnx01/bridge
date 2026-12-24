@@ -199,7 +199,9 @@ const weeklyPreviewTTL = time.Minute
 // each call (the operator edits them while serve runs), and nothing is written
 // back. fetch supplies the weekly reading, which the preview needs for the same
 // reason the tick does — without it the board shows every candidate as
-// weekly-unknown.
+// weekly-unknown. It evaluates only the repos the newest fetching tick decided
+// on (from the journal), because serve's per-owner clients reach repos the
+// timer's token cannot.
 //
 // The retry pass is left out on purpose — it costs a workflow-run listing and
 // a comment read per candidate, which an open board endpoint must not spend on
@@ -230,6 +232,10 @@ func newPreviewTick(fetch fetchWeekly, lookupIn previewTokenLookup) func(ctx con
 			return dispatch.Tick{}, fmt.Errorf("dispatch env: %w", err)
 		}
 		repos = optedInRepos(clients, cfg.Lanes, repos)
+		repos, err = previewScope(repos, dispatchJournalDir(), now)
+		if err != nil {
+			return dispatch.Tick{}, err
+		}
 		gate := resolveGate(ctx, clients, repos, cfg.Lanes, now)
 		usedUSD, usedKnown := previewBudget(cfg, dispatch.NextActingInstant(cfg, now), now)
 		// The reading is the current one even when the previewed window opens
