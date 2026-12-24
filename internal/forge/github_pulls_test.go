@@ -106,7 +106,7 @@ func TestGithubListCommitStatuses_UsesCombinedStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if uri != "/repos/o/r/commits/abc/status" {
+	if uri != "/repos/o/r/commits/abc/status?per_page=100" {
 		t.Errorf("uri: %s", uri)
 	}
 	want := CommitStatus{Context: "ci/legacy", State: "success", Description: "ok", URL: "https://ci/1"}
