@@ -414,6 +414,9 @@ func (c *GithubClient) CommentIssue(ctx context.Context, owner, repo string, num
 	return Comment{ID: raw.ID, Body: raw.Body, Created: raw.CreatedAt}, nil
 }
 
+// githubReposPageSize is GitHub's maximum per_page for the repo endpoints.
+const githubReposPageSize = 100
+
 // ListRepos returns the repos owned by the authenticated user (the token's
 // own account), including private ones. Archived repos are returned with
 // Archived set rather than filtered out, so callers can decide — nav needs
@@ -422,11 +425,21 @@ func (c *GithubClient) CommentIssue(ctx context.Context, owner, repo string, num
 // only ever returns public repos, even with a valid token — so private repos
 // like obsidian-it would be invisible. Each forge owner is fetched with its
 // own token (direnv-scoped), so affiliation=owner yields exactly that owner's
-// public + private repos. The passed owner is a fallback label only.
+// public + private repos. The passed owner is a fallback label only. It pages
+// through every owned repo, up to maxRepoPages: one page stopped at 100 and the
+// surplus silently disappeared from remote listings.
 func (c *GithubClient) ListRepos(ctx context.Context, owner string) ([]RepoRef, error) {
 	var raw []ghRepo
-	if err := c.get(ctx, "/user/repos?per_page=100&visibility=all&affiliation=owner", &raw); err != nil {
-		return nil, err
+	for page := 1; page <= maxRepoPages; page++ {
+		var batch []ghRepo
+		path := fmt.Sprintf("/user/repos?per_page=%d&visibility=all&affiliation=owner&page=%d", githubReposPageSize, page)
+		if err := c.get(ctx, path, &batch); err != nil {
+			return nil, err
+		}
+		raw = append(raw, batch...)
+		if len(batch) < githubReposPageSize {
+			break
+		}
 	}
 	out := make([]RepoRef, 0, len(raw))
 	for _, r := range raw {

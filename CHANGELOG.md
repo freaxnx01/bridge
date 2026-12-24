@@ -232,6 +232,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- GitHub remote listings (`bridge nav` refresh, the picker's remote rows) now
+  include **every** owned repo, not only the first 100 — `ListRepos` pages
+  through `/user/repos` instead of reading a single page, so an owner past 100
+  repos no longer loses the surplus without a word. (#193)
 - Cockpit: hiding a repo by scope **no longer drops the sessions of a same-named
   repo on another forge**. The board matched hidden repos by `owner/name` alone,
   so hiding `github:o/foo` also removed the sessions of an in-scope `ado:o/foo`.
