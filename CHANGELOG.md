@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `forge.Milestone.Lifecycle()` derives a milestone's state from forge signals
+  alone, the same for GitHub and Forgejo: `active`, `awaiting_manual_test` (open,
+  every issue closed) or `verified` (closed). Not shown anywhere yet; the WebUI
+  rendering is #242. (#180)
 - **Weekly quota gate** for `bridge dispatch`: `budget.weekly_cap` in
   `dispatch.json` is the share of the account's weekly Claude allowance at
   which every dispatch stops. The figure is `seven_day.utilization` from

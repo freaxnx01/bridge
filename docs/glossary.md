@@ -33,3 +33,14 @@ Whether the human is currently attached to a session, as opposed to whether the
 session wants attention. The two are independent: a session can be waiting for
 input while you are sitting in it. bridge-bot's paging gate consults presence so
 Telegram pages only fire when you are *not* already looking at the pane.
+
+## Milestone lifecycle
+
+What bridge reads out of a milestone's state and issue counts, on GitHub and
+Forgejo alike (`forge.Milestone.Lifecycle`). Derived on every read, never stored.
+
+- **Active** (`active`): open, with open issues left, or without any issue yet.
+- **Awaiting manual test** (`awaiting_manual_test`): open, and every issue in it
+  is closed. The operator's turn. Adding a fix issue makes it active again.
+- **Verified** (`verified`): closed. Closing the milestone in the forge is the
+  operator's sign-off; bridge never does it.
