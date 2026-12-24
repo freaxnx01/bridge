@@ -10,6 +10,10 @@ import (
 // an operator reads back against the forge.
 const dueLayout = "2006-01-02"
 
+// sameDayLayout breaks a tie that dueLayout would hide: two issues created on
+// the same day are ordered by timestamp, so the label must show it.
+const sameDayLayout = "2006-01-02T15:04:05Z"
+
 // Ladder is one candidate's reading on every ordering rung, in rung order. It
 // is what lets a reader check a verdict without re-deriving the ladder.
 type Ladder struct {
@@ -65,10 +69,17 @@ func decidingRung(a, b Candidate, repoPriority []string) string {
 		return fmt.Sprintf("size: %s vs %s", sizeLabel(a.Issue.Labels), sizeLabel(b.Issue.Labels))
 	}
 	if a.Issue.Created.Compare(b.Issue.Created) != 0 {
-		return fmt.Sprintf("age: %s vs %s",
-			a.Issue.Created.Format(dueLayout), b.Issue.Created.Format(dueLayout))
+		return ageReason(a.Issue.Created, b.Issue.Created)
 	}
 	return ""
+}
+
+// ageReason labels the age rung, with a UTC time when both dates are equal.
+func ageReason(a, b time.Time) string {
+	if a.Format(dueLayout) != b.Format(dueLayout) {
+		return fmt.Sprintf("age: %s vs %s", a.Format(dueLayout), b.Format(dueLayout))
+	}
+	return fmt.Sprintf("age: %s vs %s", a.UTC().Format(sameDayLayout), b.UTC().Format(sameDayLayout))
 }
 
 func ladderOf(c Candidate, repoPriority []string) Ladder {
