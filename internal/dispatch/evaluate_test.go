@@ -349,3 +349,43 @@ func TestEvaluate_CappedSkip_HasLaneResolved(t *testing.T) {
 		t.Errorf("lane = %q, want default", d.Candidate.Lane.Name)
 	}
 }
+
+func TestEvaluate_WeeklyExhausted_SkipsAndReportsGates(t *testing.T) {
+	cfg := nightOnlyConfig()
+	cfg.Budget.WeeklyCap = 0.80
+	resets := tickAt(8, 0)
+
+	tick := Evaluate(TickInput{
+		Repos: evalRepo(), Config: cfg, Now: tickAt(23, 0), Mode: GateNow,
+		Weekly: WeeklyReading{UsedPercent: 83, ResetsAt: resets, Known: true},
+	})
+
+	for _, d := range tick.Decisions {
+		if d.Dispatch || d.Reason != "weekly-exhausted 83.0%/80.0%" {
+			t.Errorf("#%d: %+v", d.Candidate.Issue.Number, d)
+		}
+	}
+	g := tick.Gates
+	if !g.WeeklyOn || !g.WeeklyKnown || g.WeeklyUsedPct != 83 {
+		t.Errorf("gates = %+v", g)
+	}
+	if math.Abs(g.WeeklyCapPct-80) > 1e-9 {
+		t.Errorf("WeeklyCapPct = %v, want 80", g.WeeklyCapPct)
+	}
+	if !g.WeeklyResetsAt.Equal(resets) {
+		t.Errorf("WeeklyResetsAt = %v, want %v", g.WeeklyResetsAt, resets)
+	}
+}
+
+func TestEvaluate_WeeklyCapUnset_GateIsOff(t *testing.T) {
+	tick := Evaluate(TickInput{
+		Repos: evalRepo(), Config: nightOnlyConfig(), Now: tickAt(23, 0), Mode: GateNow,
+	})
+
+	if !tick.Decisions[0].Dispatch {
+		t.Errorf("first decision: %+v", tick.Decisions[0])
+	}
+	if tick.Gates.WeeklyOn {
+		t.Error("WeeklyOn = true without a configured cap")
+	}
+}

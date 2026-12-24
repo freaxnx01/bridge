@@ -9,6 +9,11 @@ type BudgetState struct {
 	UsedUSD   float64 // trailing-window pipeline spend from the run ledger
 	LimitUSD  float64 // WindowBudgetUSD * DaytimeCap
 	PerRunUSD float64 // projected cost of one dispatched run
+	// Weekly is the account-wide weekly gate, whose zero value is off. It
+	// rides along here rather than beside it so ApplyCaps keeps its signature,
+	// but it shares nothing with the session rung above: a different window, a
+	// different source and a different reason.
+	Weekly WeeklyState
 }
 
 // NewBudgetState builds the rung's input for one tick.

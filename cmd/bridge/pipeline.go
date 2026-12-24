@@ -185,35 +185,54 @@ func cockpitSources(resolve clientResolver, bots []string, reloader *scope.Reloa
 			state, err := dispatch.ReadState(dispatchStatePath())
 			return err == nil && state.Paused
 		},
-		Preview: previewTick,
+		Preview: newPreviewTick(memoWeekly(fetchWeeklyQuota, weeklyPreviewTTL, time.Now)),
 	}
 }
 
-// previewTick evaluates what the next acting dispatch tick would decide, with
-// no side effect of any kind: config and state are re-read each call (the
-// operator edits them while serve runs), and nothing is written back.
+// weeklyPreviewTTL is how long the board reuses one weekly reading. The figure
+// moves in percent, so a minute costs the gate nothing and keeps an
+// operator-triggered refresh from turning into a request per click.
+const weeklyPreviewTTL = time.Minute
+
+// newPreviewTick builds the board's preview: what the next acting dispatch tick
+// would decide, with no side effect of any kind. Config and state are re-read
+// each call (the operator edits them while serve runs), and nothing is written
+// back. fetch supplies the weekly reading, which the preview needs for the same
+// reason the tick does — without it the board shows every candidate as
+// weekly-unknown.
 //
 // The retry pass is left out on purpose — it costs a workflow-run listing and
 // a comment read per candidate, which an open board endpoint must not spend on
 // a 10-minute timer. Retries lead the real tick's order, so the preview is the
 // dispatch pass alone.
-func previewTick(ctx context.Context, repos []dispatch.RepoInput) (dispatch.Tick, error) {
-	cfg, err := loadDispatchConfig()
-	if err != nil {
-		return dispatch.Tick{}, fmt.Errorf("dispatch config: %w", err)
-	}
-	state, err := dispatch.ReadState(dispatchStatePath())
-	if err != nil {
-		return dispatch.Tick{}, fmt.Errorf("dispatch state: %w", err)
-	}
+func newPreviewTick(fetch fetchWeekly) func(ctx context.Context, repos []dispatch.RepoInput) (dispatch.Tick, error) {
+	return func(ctx context.Context, repos []dispatch.RepoInput) (dispatch.Tick, error) {
+		cfg, err := loadDispatchConfig()
+		if err != nil {
+			return dispatch.Tick{}, fmt.Errorf("dispatch config: %w", err)
+		}
+		state, err := dispatch.ReadState(dispatchStatePath())
+		if err != nil {
+			return dispatch.Tick{}, fmt.Errorf("dispatch state: %w", err)
+		}
 
-	now := time.Now()
-	gate := resolveGate(ctx, repos, cfg.Lanes, now)
-	usedUSD, usedKnown := previewBudget(cfg, dispatch.NextActingInstant(cfg, now), now)
-	return dispatch.Evaluate(dispatch.TickInput{
-		Repos: repos, Config: cfg, State: state, Gate: gate,
-		UsedUSD: usedUSD, UsedKnown: usedKnown, Now: now, Mode: dispatch.GateNextWindow,
-	}), nil
+		now := time.Now()
+		gate := resolveGate(ctx, repos, cfg.Lanes, now)
+		usedUSD, usedKnown := previewBudget(cfg, dispatch.NextActingInstant(cfg, now), now)
+		// The reading is the current one even when the previewed window opens
+		// after the weekly reset, so the board can show a block that will be
+		// gone by then. Usage cannot be read forward, and an unknown reading
+		// would be the worse answer.
+		weekly, err := readWeekly(ctx, cfg, fetch)
+		if err != nil {
+			slog.Warn("dispatch preview: cannot read weekly Claude usage — the board will show dispatch blocked", "error", err)
+		}
+		return dispatch.Evaluate(dispatch.TickInput{
+			Repos: repos, Config: cfg, State: state, Gate: gate,
+			UsedUSD: usedUSD, UsedKnown: usedKnown, Weekly: weekly,
+			Now: now, Mode: dispatch.GateNextWindow,
+		}), nil
+	}
 }
 
 // previewBudget measures the window the previewed tick would be guarded by.
