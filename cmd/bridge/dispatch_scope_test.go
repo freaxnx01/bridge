@@ -47,7 +47,7 @@ func TestLastTickRepos_Records_NewestWithReposWins(t *testing.T) {
 func TestPreviewScope_Journal_ScopesOrPassesThrough(t *testing.T) {
 	now := time.Date(2026, 11, 17, 13, 14, 0, 0, time.UTC)
 	inputs := []dispatch.RepoInput{
-		{Owner: "anim-bossinfo-ch", Name: "ArchiveRestApiNextGen"},
+		{Owner: "contoso", Name: "archive-service"},
 		{Owner: "freaxnx01", Name: "agent-workflow"},
 	}
 
@@ -80,9 +80,9 @@ func TestPreviewScope_Journal_ScopesOrPassesThrough(t *testing.T) {
 
 func TestScopeToTick_Inputs_KeepsOnlyInScopeInOrder(t *testing.T) {
 	inputs := []dispatch.RepoInput{
-		{Owner: "anim-bossinfo-ch", Name: "ArchiveRestApiNextGen"},
+		{Owner: "contoso", Name: "archive-service"},
 		{Owner: "freaxnx01", Name: "agent-workflow"},
-		{Owner: "anim-bossinfo-ch", Name: "BI-ArchiveUploader"},
+		{Owner: "contoso", Name: "archive-uploader"},
 		{Owner: "freaxnx01", Name: "ai-instructions"},
 	}
 	tests := []struct {
