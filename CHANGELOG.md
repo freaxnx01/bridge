@@ -235,6 +235,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bridge dispatch`: `size:XL` issues now rank after `size:L`. The label was
   unknown to the size rung, so it counted as medium and dispatched ahead of
   `size:L`. The reason line and `ladder.size` now say `xl`. (#513)
+- `bridge dispatch` resolves the GitHub token **per repo owner** — from that
+  owner's own `.envrc` scope, the same lookup the MCP surface uses, falling back
+  to `GH_TOKEN` from `dispatch.env`. Repos of a second GitHub account that the
+  single env token cannot see returned 404 and were silently skipped, so they
+  could never be dispatched even when a lane listed them. A second account is
+  **opt-in**: lane `repos` entries now accept `owner/name` (a glob is allowed in
+  the name part, e.g. `bob/game-*`), and an owner reached with a token other than
+  `dispatch.env`'s only dispatches the repos a lane lists that way — never
+  through a bare pattern such as `*`, and never through the implicit default
+  lane. A bare entry keeps matching any owner, as before. An owner for which no
+  token resolves at all is skipped with a log line naming forge, owner and repo
+  (never the token), and the other repos still dispatch. The autonomous-lane
+  `agent.yml` gate and its `lane-gate.json` memo are keyed by `owner/name` too,
+  so two owners' same-named repos no longer share an ai-merge verdict. (#498)
 - GitHub remote listings (`bridge nav` refresh, the picker's remote rows) now
   include **every** owned repo, not only the first 100 — `ListRepos` pages
   through `/user/repos` instead of reading a single page, so an owner past 100

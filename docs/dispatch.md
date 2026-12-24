@@ -183,12 +183,17 @@ By default every repo dispatches through one implicit lane — the pre-lane beha
 ]
 ```
 
-Each lane is matched by bare repo name against `repos` (`path.Match` glob syntax); the **first matching lane wins**. A repo matching no lane falls back to the implicit default lane — the pre-lane behaviour. A config with no `lanes` key at all behaves exactly as it did before lanes existed.
+A `repos` entry comes in two forms, both `path.Match` glob syntax:
+
+- a **bare pattern** (`game-*`, `bridge`, `*`) is matched against the repo name alone, so it claims that name in any account;
+- an **owner-qualified pattern** (`alice/bridge`, `alice/*`) is matched against `owner/name`, so it claims that owner's repos only.
+
+The **first matching lane wins**. A repo matching no lane falls back to the implicit default lane — the pre-lane behaviour. A config with no `lanes` key at all behaves exactly as it did before lanes existed.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `name` | string | — | Lane identifier, shown in `--dry-run`, `--json`, and `status` |
-| `repos` | array of strings | — | `path.Match` glob patterns matched against the bare repo name; first lane to match wins |
+| `repos` | array of strings | — | `path.Match` glob patterns. A pattern containing `/` is matched against `owner/name`, any other against the bare repo name; first lane to match wins |
 | `autonomous` | bool | false | This lane's PRs are reviewed and merged by the pipeline itself. Exempts the lane from the nightly and global caps (nobody reviews these PRs), gates the repo on `ai-review-ai-merge: true` in its `agent.yml`, and changes the default labels (see below) |
 | `dry_run` | bool | false | Run the lane for real through every decision, apply nothing — no labels, no comments, no shared-counter spend. Only the lane's own counter advances |
 | `windows` | array of `{from, to}` | inherits `schedule.windows` | When this lane acts. `from` inclusive, `to` exclusive; `from > to` wraps past midnight; `from == to` covers the whole day. Replaces the schedule's windows for this lane entirely — it does not add to them |
@@ -202,6 +207,25 @@ Each lane is matched by bare repo name against `repos` (`path.Match` glob syntax
 A repo matched by an `autonomous` lane must also carry `ai-review-ai-merge: true` in `.github/workflows/agent.yml` — the same input the agent-workflow pipeline itself checks before merging without a human. Bridge reads that file directly (a line-match, not a YAML parse, so no YAML dependency is added), caches the result for 6 hours at `~/.cache/bridge/lane-gate.json`, and only fetches it for repos an autonomous lane actually claims.
 
 **Fail closed.** A repo without the file, without the matching line, or whose fetch fails, is downgraded to the next matching lane (or the implicit default) rather than dispatched autonomously. `--dry-run`, `--json`, and `status` all show the downgrade reason, e.g. `auto→hitl: agent.yml lacks ai-review-ai-merge: true`.
+
+The gate reading is cached per `owner/name`, so two accounts' same-named repos never share a verdict.
+
+### Second GitHub account
+
+Dispatch resolves the GitHub token **per repo owner**: first from that owner's own `.envrc` scope under the repos root (the same lookup the MCP surface uses), then falling back to `GH_TOKEN` from `dispatch.env`. A single-account setup therefore behaves exactly as before — every owner falls through to the one env token.
+
+An owner whose resolved token **differs** from `dispatch.env`'s is an account dispatch could not see before, so it is **opt-in**: only repos a lane lists as `owner/name` dispatch. A bare pattern never opts such an owner in — not `bob/*`'s bare counterpart `*`, and not the implicit default lane — so adding a second account's clones under the repos root never claims the whole account at once. The cockpit preview applies the same filter.
+
+```json
+"lanes": [
+  { "name": "reviewed", "repos": ["bob/notes", "bob/game-*"] },
+  { "name": "hitl", "repos": ["*"] }
+]
+```
+
+With `GH_TOKEN` in `dispatch.env` belonging to `alice`, this dispatches all of alice's repos (through `hitl`, as before) and exactly `bob/notes` plus bob's `game-*` repos. Bob's other repos are discovered, logged once per tick as not opted in, and left alone — they cost no API call.
+
+An owner for which **no** token resolves at all — no `.envrc` scope and no `GH_TOKEN` — is skipped with a warning naming forge, owner and repo (never the token), and every other owner still dispatches. Check `journalctl --user -u bridge-dispatch` for `no GitHub token for owner`.
 
 ### `dry_run`: observe without consuming
 
@@ -653,7 +677,9 @@ The service requires a GitHub token in its environment. Systemd user units do **
 ```
 GH_TOKEN=ghp_your_token_here
 ```
-Without this file, `clientFor` resolves no GitHub client, every repo is silently skipped, and the tick reports "0 dispatched, 0 skipped" with exit 0 — a green timer doing nothing. Check `journalctl --user -u bridge-dispatch` for a `no GitHub client available` warning if dispatch looks inert.
+Without this file, no GitHub client resolves for any owner that has no `.envrc` token of its own, those repos are skipped, and the tick reports "0 dispatched, 0 skipped" with exit 0 — a green timer doing nothing. Check `journalctl --user -u bridge-dispatch` for a `no GitHub client available` warning if dispatch looks inert.
+
+This token is the fallback for every owner. Repos of a **second GitHub account** are read with that account's own `.envrc` token instead, and are opt-in — see "Second GitHub account" above.
 
 To install:
 ```bash
