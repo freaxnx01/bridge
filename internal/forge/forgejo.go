@@ -372,6 +372,18 @@ func (c *ForgejoClient) SetMilestone(ctx context.Context, owner, repo string, nu
 	return raw.toIssue("forgejo", owner+"/"+repo), nil
 }
 
+// CloseMilestone closes owner/repo's milestone with the given Forgejo id.
+// Issues already attached to it keep it; move them first.
+func (c *ForgejoClient) CloseMilestone(ctx context.Context, owner, repo string, milestone int) (Milestone, error) {
+	req := map[string]any{"state": "closed"}
+	var raw milestoneWire
+	path := fmt.Sprintf("/api/v1/repos/%s/%s/milestones/%d", owner, repo, milestone)
+	if err := c.patch(ctx, path, req, &raw); err != nil {
+		return Milestone{}, err
+	}
+	return raw.toMilestone(raw.ID), nil
+}
+
 // AddLabels adds labels to owner/repo#number and returns the issue's full
 // label set after the call.
 func (c *ForgejoClient) AddLabels(ctx context.Context, owner, repo string, number int, labels []string) ([]string, error) {

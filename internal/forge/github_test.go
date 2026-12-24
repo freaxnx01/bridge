@@ -1508,6 +1508,39 @@ func TestGithubSetMilestone(t *testing.T) {
 	}
 }
 
+func TestGithubCloseMilestone_PatchesStateOnly(t *testing.T) {
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "PATCH" || r.URL.Path != "/repos/o/r/milestones/5" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		_, _ = w.Write([]byte(`{"id":900,"number":5,"title":"v2","state":"closed"}`))
+	}))
+	defer srv.Close()
+
+	m, err := NewGithubClient("T", srv.URL).CloseMilestone(context.Background(), "o", "r", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotBody) != 1 || gotBody["state"] != "closed" {
+		t.Errorf("body: %+v, want only state=closed", gotBody)
+	}
+	if m.Number != 5 || m.Title != "v2" || m.State != "closed" {
+		t.Errorf("milestone: %+v", m)
+	}
+}
+
+func TestGithubCloseMilestone_ForgeRefuses_ReturnsError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+	if _, err := NewGithubClient("T", srv.URL).CloseMilestone(context.Background(), "o", "r", 5); err == nil {
+		t.Fatal("want an error on 403")
+	}
+}
+
 func TestGithubListOpenIssuesInMilestone_SendsNumberFilter(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()

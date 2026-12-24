@@ -381,6 +381,18 @@ func (c *GithubClient) SetMilestone(ctx context.Context, owner, repo string, num
 	return raw.toIssue("github", owner+"/"+repo), nil
 }
 
+// CloseMilestone closes owner/repo's milestone with the given GitHub number.
+// Issues already attached to it keep it; move them first.
+func (c *GithubClient) CloseMilestone(ctx context.Context, owner, repo string, milestone int) (Milestone, error) {
+	req := map[string]any{"state": "closed"}
+	var raw milestoneWire
+	path := fmt.Sprintf("/repos/%s/%s/milestones/%d", owner, repo, milestone)
+	if err := c.patch(ctx, path, req, &raw); err != nil {
+		return Milestone{}, err
+	}
+	return raw.toMilestone(raw.Number), nil
+}
+
 // AddLabels adds labels to owner/repo#number and returns the issue's full
 // label set after the call.
 func (c *GithubClient) AddLabels(ctx context.Context, owner, repo string, number int, labels []string) ([]string, error) {
