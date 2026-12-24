@@ -30,7 +30,11 @@ type remoteTarget struct {
 // metadata to metaPath, and returns the refs. The first per-target error is
 // returned alongside whatever repos did succeed, so a single failing forge does
 // not lose the others.
-func Refresh(ctx context.Context, roots []string, cachePath, metaPath string) ([]forge.RepoRef, error) {
+//
+// clones, when non-nil, is the caller's already-discovered clone list and is
+// used verbatim for the metadata, sparing a second walk of the repos tree; nil
+// makes Refresh discover the clones itself.
+func Refresh(ctx context.Context, roots []string, clones []core.Repo, cachePath, metaPath string) ([]forge.RepoRef, error) {
 	var targets []remoteTarget
 	seen := map[string]bool{}
 	for _, root := range roots {
@@ -58,7 +62,7 @@ func Refresh(ctx context.Context, roots []string, cachePath, metaPath string) ([
 	// Best-effort cache writes: callers already have the fresh repos in `all`;
 	// a write failure must not fail the refresh.
 	_ = forge.WriteRepoCache(cachePath, forge.RepoCache{UpdatedAt: time.Now(), Repos: all})
-	writeRepoMeta(metaPath, roots, all, time.Now())
+	writeRepoMeta(metaPath, roots, clones, all, time.Now())
 	return all, firstErr
 }
 
@@ -66,7 +70,7 @@ func Refresh(ctx context.Context, roots []string, cachePath, metaPath string) ([
 // Best-effort for the same reason as the repo cache above: the caller already
 // holds the fresh repos, so a cache that cannot be locked, built or written
 // must not fail the refresh.
-func writeRepoMeta(metaPath string, roots []string, refs []forge.RepoRef, now time.Time) {
+func writeRepoMeta(metaPath string, roots []string, clones []core.Repo, refs []forge.RepoRef, now time.Time) {
 	// Serializes against a concurrent clone-time UpsertRepoMeta — nav can have
 	// a clone callback and a refresh in flight at once, and both rewrite the
 	// whole file.
@@ -90,7 +94,7 @@ func writeRepoMeta(metaPath string, roots []string, refs []forge.RepoRef, now ti
 	// stays global — returns (nil, nil) and yields an empty map with no error.
 	// Writing that would truncate the whole cache to {}. An empty map is only
 	// safe to write when there was nothing to lose.
-	meta, err := buildRepoMeta(roots, refs, existing, now)
+	meta, err := buildRepoMeta(roots, clones, refs, existing, now)
 	if err == nil && (len(meta) > 0 || len(existing) == 0) {
 		_ = core.SaveRepoMeta(metaPath, meta)
 	}
@@ -105,41 +109,60 @@ func refIdentity(forgeName, owner, name string) string {
 // buildRepoMeta pairs the fetched refs with the clones under roots and returns
 // the repo-meta.json map, keyed by each clone's root-relative path.
 //
+// clones, when non-nil, is taken as the authoritative clone list — including an
+// empty slice, which means "no clones" and not "discover them"; nil walks the
+// roots instead.
+//
 // A clone with no matching ref keeps its entry from existing, so a forge that
 // failed this round loses nothing; an entry whose clone is gone from disk is
 // dropped, so the file cannot grow without bound. A root that cannot be
 // enumerated yields an error rather than a truncated map, because the caller
 // cannot tell "root is empty" from "root is unreadable" once it has one.
-func buildRepoMeta(roots []string, refs []forge.RepoRef, existing map[string]core.RepoMeta, now time.Time) (map[string]core.RepoMeta, error) {
+func buildRepoMeta(roots []string, clones []core.Repo, refs []forge.RepoRef, existing map[string]core.RepoMeta, now time.Time) (map[string]core.RepoMeta, error) {
+	if clones == nil {
+		discovered, err := discoverClones(roots)
+		if err != nil {
+			return nil, err
+		}
+		clones = discovered
+	}
 	byIdentity := make(map[string]forge.RepoRef, len(refs))
 	for _, r := range refs {
 		byIdentity[refIdentity(r.Forge, r.Owner, r.Name)] = r
 	}
 	out := map[string]core.RepoMeta{}
+	for _, repo := range clones {
+		key := core.RepoMetaKey(roots, repo.Path)
+		if _, done := out[key]; done {
+			continue
+		}
+		prev, hadPrev := existing[key]
+		ref, ok := byIdentity[refIdentity(repo.Forge, repo.Owner, repo.Name)]
+		if !ok {
+			if hadPrev {
+				out[key] = prev
+			}
+			continue
+		}
+		entry := mergeRefIntoMeta(prev, ref, now)
+		// Only a full refresh stamps refreshed_at — it is what `bridge
+		// doctor` measures the whole cache's age with.
+		entry.RefreshedAt = now.Unix()
+		out[key] = entry
+	}
+	return out, nil
+}
+
+// discoverClones walks every root and returns the clones found under them, for
+// the callers that have no list of their own (nav's refresh).
+func discoverClones(roots []string) ([]core.Repo, error) {
+	var out []core.Repo
 	for _, root := range roots {
 		repos, err := core.DiscoverRepos(root)
 		if err != nil {
 			return nil, fmt.Errorf("discover repos under %s: %w", root, err)
 		}
-		for _, repo := range repos {
-			key := core.RepoMetaKey(roots, repo.Path)
-			if _, done := out[key]; done {
-				continue
-			}
-			prev, hadPrev := existing[key]
-			ref, ok := byIdentity[refIdentity(repo.Forge, repo.Owner, repo.Name)]
-			if !ok {
-				if hadPrev {
-					out[key] = prev
-				}
-				continue
-			}
-			entry := mergeRefIntoMeta(prev, ref, now)
-			// Only a full refresh stamps refreshed_at — it is what `bridge
-			// doctor` measures the whole cache's age with.
-			entry.RefreshedAt = now.Unix()
-			out[key] = entry
-		}
+		out = append(out, repos...)
 	}
 	return out, nil
 }

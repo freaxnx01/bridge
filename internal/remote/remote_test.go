@@ -64,7 +64,7 @@ func TestRefresh_NoToken_WritesCacheNoNetwork(t *testing.T) {
 	cachePath := filepath.Join(t.TempDir(), "remote.list")
 	metaPath := filepath.Join(t.TempDir(), "repo-meta.json")
 
-	repos, err := Refresh(context.Background(), []string{root}, cachePath, metaPath)
+	repos, err := Refresh(context.Background(), []string{root}, nil, cachePath, metaPath)
 	if err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestRefresh_WritesRepoMetaBesideRemoteList(t *testing.T) {
 	cachePath := filepath.Join(t.TempDir(), "remote.list")
 	metaPath := filepath.Join(t.TempDir(), "repo-meta.json")
 
-	if _, err := Refresh(context.Background(), []string{root}, cachePath, metaPath); err != nil {
+	if _, err := Refresh(context.Background(), []string{root}, nil, cachePath, metaPath); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
 	// No token, so no refs — but the file must still be written, with an entry
@@ -111,7 +111,7 @@ func TestRefresh_MetaWriteFailure_DoesNotFailTheRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := Refresh(context.Background(), []string{root}, cachePath, metaPath); err != nil {
+	if _, err := Refresh(context.Background(), []string{root}, nil, cachePath, metaPath); err != nil {
 		t.Errorf("a failed meta write must not fail Refresh, got %v", err)
 	}
 }
@@ -317,7 +317,7 @@ func TestBuildRepoMeta_MatchesRefsToClonesCaseInsensitively(t *testing.T) {
 	mustMkRepo(t, root, "github/acme/public/bridge")
 	now := time.Unix(1789000000, 0)
 
-	got, err := buildRepoMeta([]string{root}, []forge.RepoRef{{
+	got, err := buildRepoMeta([]string{root}, nil, []forge.RepoRef{{
 		Forge: "github", Owner: "ACME", Name: "Bridge",
 		Description: "repo navigator", Topics: []string{"go"},
 		DefaultBranch: "main", SSHURL: "git@github.com:acme/bridge.git",
@@ -351,7 +351,7 @@ func TestBuildRepoMeta_UnmatchedCloneKeepsExistingEntry(t *testing.T) {
 		"github/acme/public/bridge": {Description: "from a healthier day", FetchedAt: 1},
 	}
 	// No refs at all — e.g. the token 401'd this round.
-	got, err := buildRepoMeta([]string{root}, nil, existing, time.Unix(1789000000, 0))
+	got, err := buildRepoMeta([]string{root}, nil, nil, existing, time.Unix(1789000000, 0))
 	if err != nil {
 		t.Fatalf("buildRepoMeta: %v", err)
 	}
@@ -372,7 +372,7 @@ func TestBuildRepoMeta_DropsEntriesForReposNoLongerOnDisk(t *testing.T) {
 		"github/acme/public/bridge":  {Description: "still here"},
 		"github/acme/public/deleted": {Description: "clone is gone"},
 	}
-	got, err := buildRepoMeta([]string{root}, nil, existing, time.Unix(1789000000, 0))
+	got, err := buildRepoMeta([]string{root}, nil, nil, existing, time.Unix(1789000000, 0))
 	if err != nil {
 		t.Fatalf("buildRepoMeta: %v", err)
 	}
@@ -404,7 +404,7 @@ func TestBuildRepoMeta_RefWithoutTopicsKeepsCachedOnes(t *testing.T) {
 		Forge: "ado", Owner: "platform", Name: "deploy-tools", DefaultBranch: "main",
 	}}
 
-	got, err := buildRepoMeta([]string{root}, refs, existing, time.Unix(1789000000, 0))
+	got, err := buildRepoMeta([]string{root}, nil, refs, existing, time.Unix(1789000000, 0))
 	if err != nil {
 		t.Fatalf("buildRepoMeta: %v", err)
 	}
@@ -477,7 +477,7 @@ func TestBuildRepoMeta_GithubRefClearedFields_ClearsCachedOnes(t *testing.T) {
 	}
 	refs := []forge.RepoRef{{Forge: "github", Owner: "acme", Name: "bridge", DefaultBranch: "main"}}
 
-	got, err := buildRepoMeta([]string{root}, refs, existing, time.Unix(1789000000, 0))
+	got, err := buildRepoMeta([]string{root}, nil, refs, existing, time.Unix(1789000000, 0))
 	if err != nil {
 		t.Fatalf("buildRepoMeta: %v", err)
 	}
@@ -494,8 +494,61 @@ func TestBuildRepoMeta_GithubRefClearedFields_ClearsCachedOnes(t *testing.T) {
 func TestBuildRepoMeta_UnreadableRoot_ReturnsError(t *testing.T) {
 	root := mustUnreadableForgeRoot(t)
 
-	if _, err := buildRepoMeta([]string{root}, nil, nil, time.Unix(1789000000, 0)); err == nil {
+	if _, err := buildRepoMeta([]string{root}, nil, nil, nil, time.Unix(1789000000, 0)); err == nil {
 		t.Fatal("an unreadable root must surface as an error, not as an empty map")
+	}
+}
+
+// TestBuildRepoMeta_SuppliedClones_DoesNotWalkRoots guards #322: a caller that
+// already discovered the clones hands them over, and the roots are not walked a
+// second time. The supplied clone exists only in the slice, not on disk, so an
+// entry for it can only come from the slice.
+func TestBuildRepoMeta_SuppliedClones_DoesNotWalkRoots(t *testing.T) {
+	root := t.TempDir()
+	mustMkRepo(t, root, "github/acme/public/ondisk") // on disk, NOT supplied
+	clones := []core.Repo{{
+		Name: "bridge", Forge: "github", Owner: "acme",
+		Path: filepath.Join(root, "github", "acme", "public", "bridge"),
+	}}
+	refs := []forge.RepoRef{{Forge: "github", Owner: "acme", Name: "bridge", Description: "repo navigator"}}
+
+	got, err := buildRepoMeta([]string{root}, clones, refs, nil, time.Unix(1789000000, 0))
+	if err != nil {
+		t.Fatalf("buildRepoMeta: %v", err)
+	}
+
+	if got["github/acme/public/bridge"].Description != "repo navigator" {
+		t.Errorf("supplied clone not used: %+v", got)
+	}
+	if _, walked := got["github/acme/public/ondisk"]; walked {
+		t.Errorf("roots were walked although clones were supplied: %+v", got)
+	}
+}
+
+// TestRefresh_SuppliedEmptyClones_LeavesExistingMetaIntact pins the empty-map
+// guard for the supplied-clones path: an authoritative "no clones" must not
+// truncate a populated cache any more than an unreadable root does.
+func TestRefresh_SuppliedEmptyClones_LeavesExistingMetaIntact(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "")
+	cachePath := filepath.Join(t.TempDir(), "remote.list")
+	metaPath := filepath.Join(t.TempDir(), "repo-meta.json")
+	healthy := map[string]core.RepoMeta{"github/acme/public/bridge": {Description: "keep me"}}
+	if err := core.SaveRepoMeta(metaPath, healthy); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Refresh(context.Background(), []string{root}, []core.Repo{}, cachePath, metaPath); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+
+	after, err := core.LoadRepoMeta(metaPath)
+	if err != nil {
+		t.Fatalf("LoadRepoMeta: %v", err)
+	}
+	if after["github/acme/public/bridge"].Description != "keep me" {
+		t.Errorf("empty supplied clone list truncated the cache: %+v", after)
 	}
 }
 
@@ -515,7 +568,7 @@ func TestRefresh_UnreadableRoot_LeavesExistingMetaIntact(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := Refresh(context.Background(), []string{root}, cachePath, metaPath); err != nil {
+	if _, err := Refresh(context.Background(), []string{root}, nil, cachePath, metaPath); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
 
@@ -556,7 +609,7 @@ func TestRefresh_WithRef_WritesRefDataIntoRepoMeta(t *testing.T) {
 	cachePath := filepath.Join(t.TempDir(), "remote.list")
 	metaPath := filepath.Join(t.TempDir(), "repo-meta.json")
 
-	if _, err := Refresh(context.Background(), []string{root}, cachePath, metaPath); err != nil {
+	if _, err := Refresh(context.Background(), []string{root}, nil, cachePath, metaPath); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
 
@@ -632,7 +685,7 @@ func TestRefresh_NoClonesDiscovered_LeavesExistingMetaIntact(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := Refresh(context.Background(), []string{root}, cachePath, metaPath); err != nil {
+	if _, err := Refresh(context.Background(), []string{root}, nil, cachePath, metaPath); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
 
@@ -655,7 +708,7 @@ func TestRefresh_NoClonesAndNoExistingMeta_WritesEmptyFile(t *testing.T) {
 	cachePath := filepath.Join(t.TempDir(), "remote.list")
 	metaPath := filepath.Join(t.TempDir(), "repo-meta.json")
 
-	if _, err := Refresh(context.Background(), []string{root}, cachePath, metaPath); err != nil {
+	if _, err := Refresh(context.Background(), []string{root}, nil, cachePath, metaPath); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
 	if _, err := os.Stat(metaPath); err != nil {
