@@ -1018,6 +1018,33 @@ func TestHandleUpdateRepo_ForgeErrorLogsErrorOutcome(t *testing.T) {
 	}
 }
 
+func TestHandleUpdateRepo_ArchiveWithoutAllowDestructiveLogsRefused(t *testing.T) {
+	gh := newFakeFull("github")
+	auditPath := filepath.Join(t.TempDir(), "audit.jsonl")
+	logger, err := audit.Open(auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := depsWith(map[string]*fakeFull{"github": gh}, nil)
+	d.AllowDestructive = false
+	d.Audit = logger
+
+	_, _, err = d.handleUpdateRepo(context.Background(), nil, updateRepoInput{
+		Forge: "github", Owner: "o", Repo: "r", Archived: boolPtr(true), Confirm: true,
+	})
+	if err == nil {
+		t.Fatal("want error when archiving without --allow-destructive")
+	}
+	data, err := os.ReadFile(auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := string(data)
+	if !strings.Contains(entry, `"tool":"update_repo"`) || !strings.Contains(entry, `"outcome":"refused"`) {
+		t.Errorf("want an update_repo refused audit entry, got %q", entry)
+	}
+}
+
 func TestHandlePutFile_DraftDoesNotWrite(t *testing.T) {
 	gh := newFakeFull("github")
 	d := depsWith(map[string]*fakeFull{"github": gh}, nil)

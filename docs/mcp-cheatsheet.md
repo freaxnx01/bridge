@@ -47,8 +47,12 @@ compared in constant time. Alternatively `--auth=oauth` makes bridge its own
 OAuth 2.1 authorization server for Claude custom connectors; see the
 README's [`--auth=oauth`](../README.md#--authoauth) section.
 
-Every confirmed write (`confirm: true`) is appended to an audit log, success
-or error: `$BRIDGE_AUDIT_LOG_PATH`, else `$XDG_STATE_HOME/bridge/audit.jsonl`,
+Every confirmed write (`confirm: true`) is appended to an audit log with
+outcome `success`, `error`, or `refused` — a policy gate turned it down before
+the forge was called (`put_file`'s path allowlist or missing `sha`,
+`update_repo`'s `archived: true` without `--allow-destructive`). Drafts
+(`confirm: false`) are never logged, denied ones included. Location:
+`$BRIDGE_AUDIT_LOG_PATH`, else `$XDG_STATE_HOME/bridge/audit.jsonl`,
 else `~/.local/state/bridge/audit.jsonl`.
 
 ### Request log

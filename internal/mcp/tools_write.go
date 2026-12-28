@@ -182,6 +182,7 @@ func (d Deps) handleUpdateRepo(ctx context.Context, _ *mcp.CallToolRequest, in u
 	// destructive-tools gate on top of the normal confirm=true — there is no
 	// path that archives without both.
 	if in.Archived != nil && *in.Archived && !d.AllowDestructive {
+		d.auditLog(audit.Entry{Forge: in.Forge, Owner: in.Owner, Repo: in.Repo, Tool: "update_repo", Confirm: true, Outcome: "refused"})
 		return nil, updateRepoOutput{}, fmt.Errorf("update repo %s/%s: archiving requires the server to run with --allow-destructive", in.Owner, in.Repo)
 	}
 	client := d.ClientFor(in.Forge, in.Owner)
