@@ -14,6 +14,7 @@ import (
 
 	"github.com/freaxnx01/bridge/internal/agents"
 	"github.com/freaxnx01/bridge/internal/core"
+	"github.com/freaxnx01/bridge/internal/herdr"
 	"github.com/freaxnx01/bridge/internal/hooks"
 	"github.com/freaxnx01/bridge/internal/launcher"
 	"github.com/freaxnx01/bridge/internal/shellbridge"
@@ -131,6 +132,11 @@ func preflightPickerWithRemote(out io.Writer, refresh bool) error {
 	}
 
 	_ = store.MRUTouch(filepath.Join(cacheRoot(), "mru"), repo.Path)
+	// Under Herdr the picker launches into a Herdr tab too, so both routes into
+	// a repo share one slot (#274).
+	if herdrSelected(os.Getenv, os.Stderr) {
+		return herdrPickerLaunch(out, herdr.New(), repo)
+	}
 	maybePreLaunchSync(repo.Path, slotIDFor(repo, ""), false)
 	if spec, ok := resolveDefaultAgent(); ok {
 		spec = withClaudeName(spec, repo, "")
@@ -156,6 +162,11 @@ func preflightPicker(out io.Writer) error {
 		return shellbridge.EmitCancel(out)
 	}
 	_ = store.MRUTouch(filepath.Join(cacheRoot(), "mru"), r.Path)
+	// Under Herdr the picker launches into a Herdr tab too, so both routes into
+	// a repo share one slot (#274).
+	if herdrSelected(os.Getenv, os.Stderr) {
+		return herdrPickerLaunch(out, herdr.New(), r)
+	}
 	maybePreLaunchSync(r.Path, slotIDFor(r, ""), false)
 	if spec, ok := resolveDefaultAgent(); ok {
 		spec = withClaudeName(spec, r, "")
@@ -229,6 +240,13 @@ func preflightOpen(out io.Writer, args []string) error {
 	}
 	if !t.HasAgent {
 		return shellbridge.EmitCD(out, t.WorkDir)
+	}
+	// Under Herdr the launch happens in this process and the calling shell
+	// survives (#274). This must come before the $TMUX branch below: $TMUX is
+	// unset in a Herdr pane, but a tmux client started inside one would
+	// otherwise win and switch-client into a session Herdr knows nothing about.
+	if herdrSelected(os.Getenv, os.Stderr) {
+		return herdrOpen(out, herdr.New(), t, noSync)
 	}
 	finalizeLaunch(&t, noSync)
 	l := launcher.New()

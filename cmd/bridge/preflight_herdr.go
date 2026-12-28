@@ -4,8 +4,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
+	"time"
 
 	"github.com/freaxnx01/bridge/internal/agents"
+	"github.com/freaxnx01/bridge/internal/core"
 	"github.com/freaxnx01/bridge/internal/launcher"
 	"github.com/freaxnx01/bridge/internal/shellbridge"
 )
@@ -60,4 +64,50 @@ func backendSlotLive(b launcher.Backend, slot string) bool {
 		}
 	}
 	return false
+}
+
+// herdrLaunchTimeout bounds a shell-path Herdr launch. Herdr's own busy-pane
+// retry budget is ~15.75s (internal/herdr/backend.go), so this leaves room for
+// the slowest legitimate launch while keeping a hung Herdr server from blocking
+// the user's shell indefinitely.
+const herdrLaunchTimeout = 60 * time.Second
+
+// runHerdrLaunch is launchViaBackend with the shell path's context: Ctrl-C
+// cancels it and herdrLaunchTimeout caps it. Unlike the tmux path, which execs
+// and returns at once, this blocks the calling shell until the launch is done.
+func runHerdrLaunch(out io.Writer, b launcher.Backend, slot, dir string, spec agents.AgentSpec) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, herdrLaunchTimeout)
+	defer cancel()
+	return launchViaBackend(ctx, out, b, slot, dir, spec)
+}
+
+// herdrOpen is the `bridge <repo>` / `bridge open <repo>` tail under Herdr.
+//
+// The pre-launch sync is suppressed whenever the backend reports the slot live:
+// finalizeLaunch's own live check asks tmux, which under Herdr always says no,
+// so without this a reattach would `git pull` under the running agent — the
+// thing #90 guards against.
+func herdrOpen(out io.Writer, b launcher.Backend, t launchTarget, noSync bool) error {
+	finalizeLaunch(&t, noSync || backendSlotLive(b, t.Slot))
+	return runHerdrLaunch(out, b, t.Slot, t.WorkDir, t.Spec)
+}
+
+// herdrPickerLaunch is the picker tail under Herdr, mirroring the tmux pickers:
+// sync, then launch the default agent, or just cd when none is configured.
+//
+// A launch failure is returned rather than falling back to `cd`, as the tmux
+// pickers do for a failed LaunchArgv — under Herdr a failure means the Herdr
+// server is unreachable, which the user needs to hear about.
+func herdrPickerLaunch(out io.Writer, b launcher.Backend, repo core.Repo) error {
+	slot := slotIDFor(repo, "")
+	maybePreLaunchSync(repo.Path, slot, backendSlotLive(b, slot))
+	spec, ok := resolveDefaultAgent()
+	if !ok {
+		return shellbridge.EmitCD(out, repo.Path)
+	}
+	spec = withClaudeName(spec, repo, "")
+	ensureClaudeRelabel(spec, repo, "")
+	return runHerdrLaunch(out, b, slot, repo.Path, spec)
 }

@@ -97,6 +97,30 @@ func TestLaunchViaBackend_EmptyPlan_ReturnsError(t *testing.T) {
 	}
 }
 
+func TestHerdrPickerLaunch_NoDefaultAgent_EmitsCDAndLaunchesNothing(t *testing.T) {
+	t.Setenv("BRIDGE_DEFAULT_AGENT", "")
+	b := &fakeBackend{}
+	var out strings.Builder
+	if err := herdrPickerLaunch(&out, b, core.Repo{Name: "bridge", Path: "/r/bridge"}); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "cd:/r/bridge\n" || len(b.launched) != 0 {
+		t.Errorf("out = %q, launched = %v", out.String(), b.launched)
+	}
+}
+
+func TestHerdrPickerLaunch_DefaultAgent_LaunchesRepoSlotAndEmitsCancel(t *testing.T) {
+	t.Setenv("BRIDGE_DEFAULT_AGENT", "claude")
+	b := &fakeBackend{plan: launcher.RunPlan(func(context.Context) error { return nil })}
+	var out strings.Builder
+	if err := herdrPickerLaunch(&out, b, core.Repo{Name: "bridge", Path: "/r/bridge"}); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "cancel\n" || len(b.launched) != 1 || b.launched[0] != "bridge" {
+		t.Errorf("out = %q, launched = %v", out.String(), b.launched)
+	}
+}
+
 func TestBackendSlotLive(t *testing.T) {
 	tests := []struct {
 		name string
