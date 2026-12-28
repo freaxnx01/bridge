@@ -25,6 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Under Herdr (`HERDR_ENV=1` or `BRIDGE_LAUNCHER=herdr`), `bridge <repo>`,
+  `bridge open <repo>` and the picker launch into a Herdr tab instead of a tmux
+  session. They reuse a tab `bridge nav` already opened for that repo (one slot,
+  one tab, no duplicate), leave the calling shell in place rather than replacing
+  it with the session, and report a Herdr failure as an error instead of quietly
+  falling back to tmux. With neither variable set, nothing changes. (#274)
+
 - `bridge nav`: forget a Recent entry (`x` or Delete) or clear the whole Recent
   list (`X`, then `y` to confirm). Both rewrite the `mru` cache file under its
   existing lock, so the entry stays gone across restarts; every duplicate line
