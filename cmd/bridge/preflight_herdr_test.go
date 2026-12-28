@@ -1,0 +1,118 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/freaxnx01/bridge/internal/agents"
+	"github.com/freaxnx01/bridge/internal/core"
+	"github.com/freaxnx01/bridge/internal/launcher"
+)
+
+// fakeBackend is a hand-rolled launcher.Backend: it hands back a prepared plan
+// and records the slots it was asked to launch.
+type fakeBackend struct {
+	plan      launcher.Plan
+	launchErr error
+	live      []core.Session
+	liveErr   error
+	launched  []string // slots passed to Launch
+}
+
+func (f *fakeBackend) Launch(slot, dir string, spec agents.AgentSpec) (launcher.Plan, error) {
+	f.launched = append(f.launched, slot)
+	return f.plan, f.launchErr
+}
+func (f *fakeBackend) Attach(string) (launcher.Plan, error) { return f.plan, nil }
+func (f *fakeBackend) Live() ([]core.Session, error)        { return f.live, f.liveErr }
+
+var testSpec = agents.AgentSpec{Name: "claude", Bin: "claude"}
+
+func TestLaunchViaBackend_RunPlanSucceeds_RunsThenEmitsCancel(t *testing.T) {
+	ran := false
+	b := &fakeBackend{plan: launcher.RunPlan(func(context.Context) error { ran = true; return nil })}
+	var out strings.Builder
+	if err := launchViaBackend(context.Background(), &out, b, "bridge", "/r/bridge", testSpec); err != nil {
+		t.Fatal(err)
+	}
+	if !ran {
+		t.Error("run plan was not executed")
+	}
+	if out.String() != "cancel\n" {
+		t.Errorf("directive = %q, want %q", out.String(), "cancel\n")
+	}
+}
+
+func TestLaunchViaBackend_RunPlanFails_ReturnsErrorAndEmitsNothing(t *testing.T) {
+	boom := errors.New("herdr down")
+	b := &fakeBackend{plan: launcher.RunPlan(func(context.Context) error { return boom })}
+	var out strings.Builder
+	err := launchViaBackend(context.Background(), &out, b, "bridge", "/r/bridge", testSpec)
+	if !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want wrapping %v", err, boom)
+	}
+	if out.Len() != 0 {
+		t.Errorf("wrote %q on failure; the shim must get no directive", out.String())
+	}
+}
+
+func TestLaunchViaBackend_RunPlanCancelled_ReturnsErrorAndEmitsNothing(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	b := &fakeBackend{plan: launcher.RunPlan(func(ctx context.Context) error { return ctx.Err() })}
+	var out strings.Builder
+	err := launchViaBackend(ctx, &out, b, "bridge", "/r/bridge", testSpec)
+	if !errors.Is(err, context.Canceled) || out.Len() != 0 {
+		t.Errorf("err = %v, out = %q; want context.Canceled and no directive", err, out.String())
+	}
+}
+
+func TestLaunchViaBackend_ExecPlan_EmitsExec(t *testing.T) {
+	t.Setenv("BRIDGE_NO_TERM_FALLBACK", "1")
+	b := &fakeBackend{plan: launcher.ExecPlan([]string{"tmux", "attach", "-t", "bridge"})}
+	var out strings.Builder
+	if err := launchViaBackend(context.Background(), &out, b, "bridge", "/r/bridge", testSpec); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "exec:tmux attach -t bridge\n" {
+		t.Errorf("directive = %q", out.String())
+	}
+}
+
+func TestLaunchViaBackend_LaunchError_ReturnedAndNothingEmitted(t *testing.T) {
+	bad := errors.New("herdr: empty dir")
+	var out strings.Builder
+	err := launchViaBackend(context.Background(), &out, &fakeBackend{launchErr: bad}, "bridge", "", testSpec)
+	if !errors.Is(err, bad) || out.Len() != 0 {
+		t.Errorf("err = %v, out = %q", err, out.String())
+	}
+}
+
+func TestLaunchViaBackend_EmptyPlan_ReturnsError(t *testing.T) {
+	var out strings.Builder
+	if err := launchViaBackend(context.Background(), &out, &fakeBackend{}, "bridge", "/r", testSpec); err == nil || out.Len() != 0 {
+		t.Errorf("err = %v, out = %q; want an error and no directive", err, out.String())
+	}
+}
+
+func TestBackendSlotLive(t *testing.T) {
+	tests := []struct {
+		name string
+		b    *fakeBackend
+		want bool
+	}{
+		{"slot live", &fakeBackend{live: []core.Session{{SlotID: "other"}, {SlotID: "bridge"}}}, true},
+		{"slot not live", &fakeBackend{live: []core.Session{{SlotID: "other"}}}, false},
+		{"nothing live", &fakeBackend{}, false},
+		{"live lookup fails: assume live so the pull is skipped", &fakeBackend{liveErr: errors.New("down")}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := backendSlotLive(tt.b, "bridge"); got != tt.want {
+				t.Errorf("backendSlotLive = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
