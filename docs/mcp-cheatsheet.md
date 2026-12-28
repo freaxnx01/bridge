@@ -92,11 +92,11 @@ and listens until `SIGINT`/`SIGTERM` (graceful shutdown, 10s drain).
 |---|---|---|
 | `--port` | `7788` | Port to listen on |
 | `--host` | `127.0.0.1` | Host to bind. Combining `--no-auth` with a non-loopback host is rejected at startup |
-| `--read-only` | `false` | Omits all write tools entirely (`create_issue`, `close_issue`, `update_issue`, `add_labels`, `comment_issue`, `set_milestone`, `create_repo`, `update_repo`, `put_file`). They're never registered, not just gated |
+| `--read-only` | `false` | Omits every write tool — each row above marked *Not registered when `--read-only`*. They're never registered, not just gated |
 | `--allow-destructive` | `false` | Lets confirmed destructive changes run. Today that's only `update_repo` with `archived: true` |
 | `--auth` | `static` | `static` (bearer token from `BRIDGE_MCP_TOKEN`) or `oauth` (see the README). `--no-auth` with `--auth=oauth` is a startup error |
 | `--no-auth` | `false` | Skips the bearer check. **Loopback only** — the server refuses to start otherwise |
-| `--put-file-allowlist` | `docs/**/*.md,*.md` | Comma-separated path patterns `put_file` may write to; `.github/**` is always denied regardless |
+| `--put-file-allowlist` | `docs/**/*.md,*.md` | Comma-separated path patterns `put_file` may write to. Each entry is `dir/**` (any path under `dir/`, at any depth, `dir` itself included), `dir/**/<glob>` (any path under `dir/`, at any depth, whose file name matches `<glob>` — as in the default `docs/**/*.md`), a root-level `*.ext` glob (no `/` in the path), or an exact path. `.github/**` is always denied regardless |
 
 ### Environment variables
 
