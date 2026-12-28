@@ -16,6 +16,7 @@ import (
 	"github.com/freaxnx01/bridge/internal/nav"
 	"github.com/freaxnx01/bridge/internal/overview"
 	"github.com/freaxnx01/bridge/internal/remote"
+	"github.com/freaxnx01/bridge/internal/store"
 )
 
 var navOnce bool
@@ -24,11 +25,14 @@ var navCmd = &cobra.Command{
 	Use:   "nav",
 	Short: "Interactive navigator: pick a repo, then manage its sessions & worktrees",
 	RunE: func(cmd *cobra.Command, args []string) error {
+		mruPath := filepath.Join(cacheRoot(), "mru")
 		cfg := nav.Config{
 			ReposRoots:   reposRoots(),
 			RemoteCache:  filepath.Join(cacheRoot(), "remote.list"),
 			SlotsPath:    filepath.Join(cacheRoot(), "slots.json"),
-			RecentPath:   filepath.Join(cacheRoot(), "mru"),
+			RecentPath:   mruPath,
+			ForgetRecent: func(p string) error { return store.MRURemove(mruPath, p) },
+			ClearRecent:  func() error { return store.MRUClear(mruPath) },
 			DefaultAgent: os.Getenv("BRIDGE_DEFAULT_AGENT"),
 			AgentArgs:    strings.Fields(os.Getenv("BRIDGE_DEFAULT_AGENT_ARGS")),
 			Backend:      selectBackend(os.Getenv, os.Stderr),

@@ -49,6 +49,22 @@ func loadRecentCmd(path string) tea.Cmd {
 	}
 }
 
+// forgetRecentCmd removes path from the MRU file off the Update loop, since
+// forget rewrites the file under a lock.
+func forgetRecentCmd(forget func(path string) error, path, label string) tea.Cmd {
+	return func() tea.Msg {
+		return recentForgottenMsg{path: path, label: label, err: forget(path)}
+	}
+}
+
+// clearRecentCmd empties the MRU file off the Update loop, for the same reason
+// as forgetRecentCmd.
+func clearRecentCmd(clear func() error) tea.Cmd {
+	return func() tea.Msg {
+		return recentClearedMsg{err: clear()}
+	}
+}
+
 func loadSessionsCmd(b launcher.Backend, slotsPath string) tea.Cmd {
 	return func() tea.Msg {
 		live, _ := b.Live()

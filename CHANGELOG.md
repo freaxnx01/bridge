@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `bridge nav`: forget a Recent entry (`x` or Delete) or clear the whole Recent
+  list (`X`, then `y` to confirm). Both rewrite the `mru` cache file under its
+  existing lock, so the entry stays gone across restarts; every duplicate line
+  of a forgotten path goes, and the repos themselves are untouched. (#199)
 - `bridge nav` / `bridge list --remote`: a forge token the API rejects (401, or
   a 403 that is not a rate limit) is reported as `<forge>/<owner>: token
   rejected by <host> (…) — check the token in <dir>/.envrc` instead of a
