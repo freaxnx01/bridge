@@ -246,6 +246,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `bridge mcp serve`: a confirmed write refused by a policy gate now leaves an
+  audit entry (`"outcome":"refused"`) instead of no trace at all — `put_file`
+  turned down by the path allowlist or the always-denied `.github/**`, and
+  `update_repo` archiving without `--allow-destructive`. Drafts
+  (`confirm: false`) stay unlogged, denied ones included. (#229)
 - `repo-meta.json`: a description or topic cleared on GitHub (or a description
   cleared on GitLab or Forgejo) is now removed on refresh, instead of matching
   keyword lookups forever (#321).
