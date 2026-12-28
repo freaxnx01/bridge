@@ -40,6 +40,9 @@ func (c *GitlabClient) get(ctx context.Context, path string, out any) error {
 	defer func() { _ = resp.Body.Close() }() // best-effort close
 	if resp.StatusCode >= 400 {
 		b, _ := io.ReadAll(resp.Body)
+		if aerr := authError("gitlab", c.baseURL, resp.StatusCode, resp.Header, b); aerr != nil {
+			return aerr
+		}
 		return fmt.Errorf("gitlab %s: %s: %s", path, resp.Status, string(b))
 	}
 	return json.NewDecoder(resp.Body).Decode(out)

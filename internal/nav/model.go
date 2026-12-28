@@ -24,6 +24,7 @@ type Model struct {
 	localRepos   []repoRow
 	remoteRepos  []repoRow
 	remoteState  loadState
+	remoteAuth   string // a forge's rejection of its token, shown in the Repos title; "" when none
 	pickerSel    int
 	sessionSel   int
 	forgeFilter  string          // active forge subfilter key ("" = All); session-local, ctrl+f cycles it

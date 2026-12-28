@@ -266,6 +266,13 @@ func (m Model) viewPicker() string {
 	case loadPartial:
 		title = "Repos   " + stWarn.Render("some remotes unavailable (partial results shown)")
 	}
+	// A rejected token is the one remote failure the user can act on, so it
+	// replaces the generic wording with the forge, the owner and the .envrc to
+	// fix. Truncated to the panel width: the notice carries a path, and a
+	// second title line would change the frame height.
+	if m.remoteAuth != "" && (m.remoteState == loadErr || m.remoteState == loadPartial) {
+		title = "Repos   " + stWarn.Render(trunc(m.remoteAuth, max(w-16, 10)))
+	}
 	var rb strings.Builder
 	rb.WriteString(m.filter.View() + "\n")
 	forgeH := 0

@@ -4,6 +4,7 @@ package remote
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -25,11 +26,39 @@ type remoteTarget struct {
 	Owner string
 }
 
+// TargetError is one discovered target's refresh failure, naming the forge,
+// the owner and the directory whose .envrc holds the credentials it used.
+type TargetError struct {
+	Forge string
+	Owner string
+	Dir   string
+	Err   error
+}
+
+// Error names the target and, when the forge rejected the credentials, points
+// at the .envrc holding them — the one thing a user has to fix, and what
+// distinguishes a dead token from an unreachable host.
+func (e *TargetError) Error() string {
+	label := e.Forge
+	if e.Owner != "" {
+		label += "/" + e.Owner
+	}
+	var authErr *forge.AuthError
+	if errors.As(e.Err, &authErr) {
+		return fmt.Sprintf("%s: %s — check the token in %s",
+			label, authErr.Detail(), filepath.Join(e.Dir, ".envrc"))
+	}
+	return fmt.Sprintf("%s: %v", label, e.Err)
+}
+
+func (e *TargetError) Unwrap() error { return e.Err }
+
 // Refresh discovers every forge target reachable from roots, fetches each
 // owner's repos, writes the merged result to cachePath and the per-clone
-// metadata to metaPath, and returns the refs. The first per-target error is
-// returned alongside whatever repos did succeed, so a single failing forge does
-// not lose the others.
+// metadata to metaPath, and returns the refs. Every per-target error is
+// returned, joined and each wrapped in a *TargetError, alongside whatever
+// repos did succeed: a single failing forge does not lose the others, and an
+// earlier transport failure does not mask a later rejected token.
 //
 // clones, when non-nil, is the caller's already-discovered clone list and is
 // used verbatim for the metadata, sparing a second walk of the repos tree; nil
@@ -48,13 +77,11 @@ func Refresh(ctx context.Context, roots []string, clones []core.Repo, cachePath,
 		}
 	}
 	var all []forge.RepoRef
-	var firstErr error
+	var errs []error
 	for _, t := range targets {
 		repos, err := fetchTargetRepos(ctx, t)
 		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
+			errs = append(errs, &TargetError{Forge: t.Forge, Owner: t.Owner, Dir: t.Dir, Err: err})
 			continue
 		}
 		all = append(all, repos...)
@@ -63,7 +90,7 @@ func Refresh(ctx context.Context, roots []string, clones []core.Repo, cachePath,
 	// a write failure must not fail the refresh.
 	_ = forge.WriteRepoCache(cachePath, forge.RepoCache{UpdatedAt: time.Now(), Repos: all})
 	writeRepoMeta(metaPath, roots, clones, all, time.Now())
-	return all, firstErr
+	return all, errors.Join(errs...)
 }
 
 // writeRepoMeta rebuilds the metadata cache from the refs this round fetched.
