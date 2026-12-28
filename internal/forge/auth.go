@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 // maxAuthMessageRunes bounds the forge message carried in an AuthError. A
@@ -50,7 +51,7 @@ func authError(forgeName, baseURL string, status int, header http.Header, body [
 		Forge:   forgeName,
 		Host:    authHost(baseURL),
 		Status:  status,
-		Message: truncateRunes(apiMessage(body), maxAuthMessageRunes),
+		Message: truncateRunes(oneLine(apiMessage(body)), maxAuthMessageRunes),
 	}
 }
 
@@ -74,6 +75,12 @@ func authHost(baseURL string) string {
 		return u.Host
 	}
 	return baseURL
+}
+
+// oneLine collapses every run of whitespace, line breaks included, to a single
+// space, so a proxy's HTML page cannot spread over several title lines.
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
 }
 
 // truncateRunes shortens s to at most n runes in total, the ellipsis that

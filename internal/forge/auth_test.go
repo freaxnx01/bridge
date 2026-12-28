@@ -120,6 +120,19 @@ func TestAuthError_LongBody_MessageTruncatedTo200Runes(t *testing.T) {
 	}
 }
 
+func TestAuthError_MultiLineBody_MessageIsOneLine(t *testing.T) {
+	body := "<html>\r\n<head><title>403 Forbidden</title></head>\r\n<body>\n\t<h1>403  Forbidden</h1>\n</body>\n</html>\n"
+	err := authError("forgejo", "https://git.example.com", 403, nil, []byte(body))
+	var ae *AuthError
+	if !errors.As(err, &ae) {
+		t.Fatalf("authError = %v, want *AuthError", err)
+	}
+	want := "<html> <head><title>403 Forbidden</title></head> <body> <h1>403 Forbidden</h1> </body> </html>"
+	if ae.Message != want {
+		t.Errorf("Message = %q, want %q", ae.Message, want)
+	}
+}
+
 func TestAuthFailures_JoinedErrors_ReturnsOnlyAuthMembers(t *testing.T) {
 	authWrapped := fmt.Errorf("t: %w", &AuthError{Forge: "github", Host: "api.github.com", Status: 401, Message: "Bad credentials"})
 	tests := []struct {
