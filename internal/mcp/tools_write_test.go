@@ -1063,6 +1063,74 @@ func TestHandlePutFile_GithubDenyAlwaysRejected(t *testing.T) {
 	}
 }
 
+func TestHandlePutFile_ConfirmedAllowlistDenialLogsRefused(t *testing.T) {
+	tests := []struct {
+		name      string
+		allowlist PathAllowlist
+		path      string
+	}{
+		{"outside-allowlist", DefaultPathAllowlist, "internal/mcp/tools.go"},
+		{"github-deny", PathAllowlist{".github/**"}, ".github/workflows/ci.yml"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gh := newFakeFull("github")
+			auditPath := filepath.Join(t.TempDir(), "audit.jsonl")
+			logger, err := audit.Open(auditPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := depsWith(map[string]*fakeFull{"github": gh}, nil)
+			d.PathAllowlist = tt.allowlist
+			d.Audit = logger
+
+			_, _, err = d.handlePutFile(context.Background(), nil, putFileInput{
+				Forge: "github", Owner: "o", Repo: "r", Path: tt.path, Content: "x", Message: "m", Confirm: true,
+			})
+			if err == nil {
+				t.Fatal("want error for a denied path")
+			}
+			data, err := os.ReadFile(auditPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry := string(data)
+			if !strings.Contains(entry, `"tool":"put_file"`) || !strings.Contains(entry, `"outcome":"refused"`) || !strings.Contains(entry, `"confirm":true`) {
+				t.Errorf("want a confirmed put_file refused audit entry, got %q", entry)
+			}
+			if gh.putCalled {
+				t.Error("a denied path must not reach the forge")
+			}
+		})
+	}
+}
+
+func TestHandlePutFile_DraftAllowlistDenialDoesNotLogAudit(t *testing.T) {
+	gh := newFakeFull("github")
+	auditPath := filepath.Join(t.TempDir(), "audit.jsonl")
+	logger, err := audit.Open(auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := depsWith(map[string]*fakeFull{"github": gh}, nil)
+	d.PathAllowlist = DefaultPathAllowlist
+	d.Audit = logger
+
+	_, _, err = d.handlePutFile(context.Background(), nil, putFileInput{
+		Forge: "github", Owner: "o", Repo: "r", Path: "internal/mcp/tools.go", Content: "x", Message: "m", Confirm: false,
+	})
+	if err == nil {
+		t.Fatal("a draft for a denied path must still return the allowlist error")
+	}
+	data, err := os.ReadFile(auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) != 0 {
+		t.Errorf("draft must not log an audit entry, got %q", string(data))
+	}
+}
+
 func TestHandlePutFile_UpdateWithoutSHARejected(t *testing.T) {
 	gh := newFakeFull("github")
 	gh.file = []byte("old")

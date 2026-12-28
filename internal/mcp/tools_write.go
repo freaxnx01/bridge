@@ -485,6 +485,12 @@ func (d Deps) handlePutFile(ctx context.Context, _ *mcp.CallToolRequest, in putF
 		allowlist = DefaultPathAllowlist
 	}
 	if !allowlist.Allows(in.Path) {
+		// Checked before the draft gate so a draft can't pretend a forbidden
+		// path is writable; only a confirmed attempt is a policy refusal worth
+		// recording.
+		if in.Confirm {
+			d.auditLog(audit.Entry{Forge: in.Forge, Owner: in.Owner, Repo: in.Repo, Tool: "put_file", Confirm: true, Outcome: "refused"})
+		}
 		return nil, putFileOutput{}, fmt.Errorf("put_file %s/%s/%s: path is not in the allowed set (%s)", in.Owner, in.Repo, in.Path, strings.Join(allowlist, ", "))
 	}
 
