@@ -246,6 +246,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **ci:** `agent.yml` accepts the pipeline's retry dispatch (`workflow_dispatch` with `issue-number` and `attempt`), so a failed run is retried instead of dying on HTTP 422 (freaxnx01/agent-workflow#351)
 - `repo-meta.json`: a description or topic cleared on GitHub (or a description
   cleared on GitLab or Forgejo) is now removed on refresh, instead of matching
   keyword lookups forever (#321).
