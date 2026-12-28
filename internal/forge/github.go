@@ -49,6 +49,9 @@ func (c *GithubClient) get(ctx context.Context, path string, out any) error {
 	defer func() { _ = resp.Body.Close() }() // best-effort close
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(resp.Body)
+		if aerr := authError("github", c.baseURL, resp.StatusCode, resp.Header, body); aerr != nil {
+			return aerr
+		}
 		return fmt.Errorf("github %s: %s: %s", path, resp.Status, string(body))
 	}
 	return json.NewDecoder(resp.Body).Decode(out)

@@ -43,6 +43,9 @@ func (c *ADOClient) get(ctx context.Context, path string, out any) error {
 	defer func() { _ = resp.Body.Close() }() // best-effort close
 	if resp.StatusCode >= 400 {
 		b, _ := io.ReadAll(resp.Body)
+		if aerr := authError("ado", c.orgURL, resp.StatusCode, resp.Header, b); aerr != nil {
+			return aerr
+		}
 		return fmt.Errorf("ado %s: %s: %s", path, resp.Status, string(b))
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
