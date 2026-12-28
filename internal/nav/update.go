@@ -278,8 +278,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// intercept costs nothing; the toggle above already handles "?" while
 		// open, so it never reaches the switch below). While open, esc/q
 		// close it, ctrl+c still quits, and every other key is swallowed so
-		// nothing leaks through to the underlying screen.
-		if k := msg.String(); k == "?" && (m.screen == screenPicker || m.screen == screenDash) {
+		// nothing leaks through to the underlying screen. An armed
+		// clear-all prompt wins: there "?" cancels like any other key.
+		if k := msg.String(); k == "?" && !m.confirmClearRecent && (m.screen == screenPicker || m.screen == screenDash) {
 			m.showLegend = !m.showLegend
 			return m, nil
 		}
@@ -464,6 +465,7 @@ func (m Model) leaveEmptyRecent() Model {
 	if m.pickerFocus != focusRecent || m.recentVisible() {
 		return m
 	}
+	m.confirmClearRecent = false // nothing left to clear
 	m.pickerFocus = focusFilter
 	m.filter.Focus()
 	return m

@@ -341,7 +341,11 @@ func (m Model) viewPicker() string {
 	if m.confirmClearRecent {
 		// The prompt replaces the hint outright: while it is up, every other
 		// key cancels it rather than doing what the hint advertises.
-		hint = "clear all recent repos? y confirm · any other key cancels"
+		// It bypasses hintLine, where a late notice would hide the prompt
+		// while y still answers it.
+		prompt := stMuted.Render("clear all recent repos? y confirm · any other key cancels")
+		sections = append(sections, m.footerLine(prompt))
+		return strings.Join(sections, "\n")
 	}
 	sections = append(sections, m.hintLine(hint))
 	return strings.Join(sections, "\n")

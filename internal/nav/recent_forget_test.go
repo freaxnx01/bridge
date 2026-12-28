@@ -164,3 +164,34 @@ func TestViewPicker_RecentHints(t *testing.T) {
 		t.Error("armed state should show the confirm prompt")
 	}
 }
+
+func TestFocusRecent_ShiftX_QuestionMark_CancelsWithoutLegend(t *testing.T) {
+	f := &mruFake{}
+	m := recentFocused(f)
+	out, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'X'}})
+	out, cmd := out.(Model).Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'?'}})
+	got := out.(Model)
+	if cmd != nil || got.confirmClearRecent || got.showLegend || f.cleared != 0 {
+		t.Errorf("? cancel: cmd=%v armed=%v legend=%v cleared=%d", cmd != nil, got.confirmClearRecent, got.showLegend, f.cleared)
+	}
+}
+
+func TestViewPicker_ArmedPrompt_NotHiddenByNotice(t *testing.T) {
+	m := recentFocused(&mruFake{})
+	m.width, m.height = 200, 40
+	m.confirmClearRecent = true
+	m.status, m.statusKind = "agents failed: boom", statusError
+	if !strings.Contains(stripANSI(m.viewPicker()), "clear all recent repos? y confirm") {
+		t.Error("a late notice must not hide the prompt that y still answers")
+	}
+}
+
+func TestForgetLastRow_WhileArmed_Disarms(t *testing.T) {
+	m := recentFocused(&mruFake{})
+	m.mruPaths = []string{"/r/a"}
+	m.confirmClearRecent = true
+	out, _ := m.Update(recentForgottenMsg{path: "/r/a", label: "github/public/a"})
+	if out.(Model).confirmClearRecent {
+		t.Error("prompt must not stay armed once Recent is empty")
+	}
+}
