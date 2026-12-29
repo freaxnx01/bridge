@@ -1,0 +1,4 @@
+# Paths an AI merge may never land (agent-workflow ADR-002, gate 6).
+# The package-boundary rules and this list itself need a human merge.
+.golangci.yml
+.claude-auto-merge-blocklist
