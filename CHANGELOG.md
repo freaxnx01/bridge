@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- CI rejects imports that cross bridge's internal package boundaries
+  (`depguard`, #552).
 - `bridge nav`: forget a Recent entry (`x` or Delete) or clear the whole Recent
   list (`X`, then `y` to confirm). Both rewrite the `mru` cache file under its
   existing lock, so the entry stays gone across restarts; every duplicate line

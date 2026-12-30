@@ -96,6 +96,21 @@ nice-to-have.
   be exercised manually for every change touching the shim, launcher,
   completion, or filesystem semantics. The PR template enforces this.
 
+## Package boundaries
+
+The `depguard` rules in `.golangci.yml` are the source of truth for which
+`internal/` package may import which — read them there; they are not repeated
+here. `golangci-lint` is a required check, so a forbidden import fails CI.
+
+- `store`, `forge`, `core` and `dispatch` each have an allow-list of internal
+  imports.
+- The surfaces `api`, `mcp`, `nav` and `tui` never import each other.
+- When a change needs a new internal import in one of those packages, first
+  look for a design that doesn't. If the import really is the right call,
+  change the rule in the same PR and give the reason in the PR description —
+  `.golangci.yml` is on `.claude-auto-merge-blocklist`, so a human merges it.
+- Never silence it with `//nolint:depguard`.
+
 ## Working across sessions
 
 Multiple agent/dev sessions often run against this repo at once. To avoid
