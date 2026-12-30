@@ -135,7 +135,7 @@ func preflightPickerWithRemote(out io.Writer, refresh bool) error {
 	// Under Herdr the picker launches into a Herdr tab too, so both routes into
 	// a repo share one slot (#274).
 	if herdrSelected(os.Getenv, os.Stderr) {
-		return herdrPickerLaunch(out, herdr.New(), repo)
+		return herdrPickerLaunch(out, os.Stderr, herdr.New(), repo)
 	}
 	maybePreLaunchSync(repo.Path, slotIDFor(repo, ""), false)
 	if spec, ok := resolveDefaultAgent(); ok {
@@ -165,7 +165,7 @@ func preflightPicker(out io.Writer) error {
 	// Under Herdr the picker launches into a Herdr tab too, so both routes into
 	// a repo share one slot (#274).
 	if herdrSelected(os.Getenv, os.Stderr) {
-		return herdrPickerLaunch(out, herdr.New(), r)
+		return herdrPickerLaunch(out, os.Stderr, herdr.New(), r)
 	}
 	maybePreLaunchSync(r.Path, slotIDFor(r, ""), false)
 	if spec, ok := resolveDefaultAgent(); ok {
@@ -246,7 +246,7 @@ func preflightOpen(out io.Writer, args []string) error {
 	// unset in a Herdr pane, but a tmux client started inside one would
 	// otherwise win and switch-client into a session Herdr knows nothing about.
 	if herdrSelected(os.Getenv, os.Stderr) {
-		return herdrOpen(out, herdr.New(), t, noSync)
+		return herdrOpen(out, os.Stderr, herdr.New(), t, noSync)
 	}
 	finalizeLaunch(&t, noSync)
 	l := launcher.New()

@@ -17,10 +17,14 @@ import (
 // launchViaBackend performs a launch on the shell path and emits the shim
 // directive that matches the resulting plan.
 //
-// An exec plan replaces the calling shell, exactly as the tmux path does. A run
-// plan (what Herdr returns) is executed here, in this process, and the shim is
-// then told to do nothing more: the launch already happened and focus has moved
-// to the agent's tab, so the calling shell should simply survive.
+// It is written against launcher.Backend rather than *herdr.Client, so it
+// covers that interface's whole plan contract and not just the run plan Herdr
+// happens to return today: an exec plan replaces the calling shell, exactly as
+// the tmux path does, and a backend that returns neither shape is a bug worth
+// an error rather than a silent success with no directive. A run plan (what
+// Herdr returns) is executed here, in this process, and the shim is then told
+// to do nothing more: the launch already happened and focus has moved to the
+// agent's tab, so the calling shell should simply survive.
 //
 // That "do nothing more" directive is `cancel`, not `noop`: the shim's noop
 // case runs `command bridge "$@"` (shims/bridge-shim.sh:40), which would re-run
@@ -53,6 +57,10 @@ func launchViaBackend(ctx context.Context, out io.Writer, b launcher.Backend, sl
 // A failed lookup counts as live. The only caller gates the pre-launch
 // `git pull` on this (#90), and pulling under an agent that may well be running
 // is worse than skipping a pull that was not needed.
+//
+// A Herdr tab that outlived its agent is deliberately not live: nothing runs in
+// it, so the pull is safe, and the launch that follows starts the agent in that
+// same tab rather than creating a second one (internal/herdr/backend.go).
 func backendSlotLive(b launcher.Backend, slot string) bool {
 	sessions, err := b.Live()
 	if err != nil {
@@ -75,7 +83,19 @@ const herdrLaunchTimeout = 60 * time.Second
 // runHerdrLaunch is launchViaBackend with the shell path's context: Ctrl-C
 // cancels it and herdrLaunchTimeout caps it. Unlike the tmux path, which execs
 // and returns at once, this blocks the calling shell until the launch is done.
-func runHerdrLaunch(out io.Writer, b launcher.Backend, slot, dir string, spec agents.AgentSpec) error {
+//
+// That wait is otherwise invisible: this process's stdout is captured by the
+// shim's command substitution and the herdr child's output is swallowed by the
+// backend, so the one-line notice is all that distinguishes a slow launch from
+// a hung shell. It goes to notice (stderr for the real caller), which the shim
+// does not capture.
+//
+// An interrupt or a timeout after the tab was created leaves that tab behind
+// with no agent, the same way a failed `agent start` does
+// (internal/herdr/backend.go): a shell in the right directory beats tearing
+// down the user's work area, and the next launch of the slot reuses that tab.
+func runHerdrLaunch(out, notice io.Writer, b launcher.Backend, slot, dir string, spec agents.AgentSpec) error {
+	fmt.Fprintf(notice, "bridge: opening %s in Herdr with %s (this can take a few seconds)…\n", slot, spec.Name)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, herdrLaunchTimeout)
@@ -89,9 +109,9 @@ func runHerdrLaunch(out io.Writer, b launcher.Backend, slot, dir string, spec ag
 // finalizeLaunch's own live check asks tmux, which under Herdr always says no,
 // so without this a reattach would `git pull` under the running agent — the
 // thing #90 guards against.
-func herdrOpen(out io.Writer, b launcher.Backend, t launchTarget, noSync bool) error {
+func herdrOpen(out, notice io.Writer, b launcher.Backend, t launchTarget, noSync bool) error {
 	finalizeLaunch(&t, noSync || backendSlotLive(b, t.Slot))
-	return runHerdrLaunch(out, b, t.Slot, t.WorkDir, t.Spec)
+	return runHerdrLaunch(out, notice, b, t.Slot, t.WorkDir, t.Spec)
 }
 
 // herdrPickerLaunch is the picker tail under Herdr, mirroring the tmux pickers:
@@ -100,7 +120,7 @@ func herdrOpen(out io.Writer, b launcher.Backend, t launchTarget, noSync bool) e
 // A launch failure is returned rather than falling back to `cd`, as the tmux
 // pickers do for a failed LaunchArgv — under Herdr a failure means the Herdr
 // server is unreachable, which the user needs to hear about.
-func herdrPickerLaunch(out io.Writer, b launcher.Backend, repo core.Repo) error {
+func herdrPickerLaunch(out, notice io.Writer, b launcher.Backend, repo core.Repo) error {
 	slot := slotIDFor(repo, "")
 	maybePreLaunchSync(repo.Path, slot, backendSlotLive(b, slot))
 	spec, ok := resolveDefaultAgent()
@@ -109,5 +129,5 @@ func herdrPickerLaunch(out io.Writer, b launcher.Backend, repo core.Repo) error 
 	}
 	spec = withClaudeName(spec, repo, "")
 	ensureClaudeRelabel(spec, repo, "")
-	return runHerdrLaunch(out, b, slot, repo.Path, spec)
+	return runHerdrLaunch(out, notice, b, slot, repo.Path, spec)
 }

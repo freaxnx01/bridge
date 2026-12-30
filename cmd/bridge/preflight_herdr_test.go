@@ -100,24 +100,44 @@ func TestLaunchViaBackend_EmptyPlan_ReturnsError(t *testing.T) {
 func TestHerdrPickerLaunch_NoDefaultAgent_EmitsCDAndLaunchesNothing(t *testing.T) {
 	t.Setenv("BRIDGE_DEFAULT_AGENT", "")
 	b := &fakeBackend{}
-	var out strings.Builder
-	if err := herdrPickerLaunch(&out, b, core.Repo{Name: "bridge", Path: "/r/bridge"}); err != nil {
+	var out, notice strings.Builder
+	if err := herdrPickerLaunch(&out, &notice, b, core.Repo{Name: "bridge", Path: "/r/bridge"}); err != nil {
 		t.Fatal(err)
 	}
 	if out.String() != "cd:/r/bridge\n" || len(b.launched) != 0 {
 		t.Errorf("out = %q, launched = %v", out.String(), b.launched)
+	}
+	if notice.Len() != 0 {
+		t.Errorf("notice = %q; a plain cd blocks on nothing and must stay silent", notice.String())
 	}
 }
 
 func TestHerdrPickerLaunch_DefaultAgent_LaunchesRepoSlotAndEmitsCancel(t *testing.T) {
 	t.Setenv("BRIDGE_DEFAULT_AGENT", "claude")
 	b := &fakeBackend{plan: launcher.RunPlan(func(context.Context) error { return nil })}
-	var out strings.Builder
-	if err := herdrPickerLaunch(&out, b, core.Repo{Name: "bridge", Path: "/r/bridge"}); err != nil {
+	var out, notice strings.Builder
+	if err := herdrPickerLaunch(&out, &notice, b, core.Repo{Name: "bridge", Path: "/r/bridge"}); err != nil {
 		t.Fatal(err)
 	}
 	if out.String() != "cancel\n" || len(b.launched) != 1 || b.launched[0] != "bridge" {
 		t.Errorf("out = %q, launched = %v", out.String(), b.launched)
+	}
+}
+
+// The launch runs in this process and blocks the user's shell, so it must say
+// so before it starts — and on the notice writer, not on stdout, which the
+// shim eval()s as a directive.
+func TestRunHerdrLaunch_BlockingLaunch_AnnouncesItselfOnTheNoticeWriter(t *testing.T) {
+	b := &fakeBackend{plan: launcher.RunPlan(func(context.Context) error { return nil })}
+	var out, notice strings.Builder
+	if err := runHerdrLaunch(&out, &notice, b, "bridge", "/r/bridge", testSpec); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(notice.String(), "bridge") || !strings.Contains(notice.String(), "claude") {
+		t.Errorf("notice = %q, want it to name the slot and the agent", notice.String())
+	}
+	if out.String() != "cancel\n" {
+		t.Errorf("directive = %q; the notice must not reach stdout", out.String())
 	}
 }
 

@@ -30,7 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   session. They reuse a tab `bridge nav` already opened for that repo (one slot,
   one tab, no duplicate), leave the calling shell in place rather than replacing
   it with the session, and report a Herdr failure as an error instead of quietly
-  falling back to tmux. With neither variable set, nothing changes. (#274)
+  falling back to tmux. The launch runs in the calling shell and can take a few
+  seconds, so it announces itself on stderr first. With neither variable set,
+  nothing changes. (#274)
 
 - `bridge nav`: forget a Recent entry (`x` or Delete) or clear the whole Recent
   list (`X`, then `y` to confirm). Both rewrite the `mru` cache file under its
@@ -253,6 +255,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Under Herdr, launching a repo whose tab outlived its agent — the agent
+  exited, the tab stayed open — now starts the requested agent in that tab
+  instead of focusing an empty shell and reporting success. Affects `bridge
+  nav` and the `bridge <repo>` shell path alike; a `code` tab, which is no
+  Herdr agent, is still only focused. (#274)
 - `repo-meta.json`: a description or topic cleared on GitHub (or a description
   cleared on GitLab or Forgejo) is now removed on refresh, instead of matching
   keyword lookups forever (#321).

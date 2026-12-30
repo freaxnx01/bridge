@@ -52,6 +52,82 @@ func herdrOpenCmd(t *testing.T, bin string, extra ...string) *exec.Cmd {
 	return cmd
 }
 
+// herdrPickerCmd is a picker entry point — `bridge __preflight` with no args,
+// or with `-r` for the local+remote picker — in a Herdr pane, with the picker
+// answered by BRIDGE_PICKER_FIXTURE and claude as the configured default agent.
+// extra entries win over the defaults.
+func herdrPickerCmd(t *testing.T, bin string, args []string, extra ...string) *exec.Cmd {
+	t.Helper()
+	cmd := bridgeCmd(append([]string{"__preflight"}, args...)...)
+	cmd.Env = append(append(envWithout("TMUX", "BRIDGE_DEFAULT_AGENT", "BRIDGE_DEFAULT_AGENT_ARGS"),
+		"BRIDGE_REPOS_ROOT="+writeFakeRepos(t),
+		"XDG_CACHE_HOME="+t.TempDir(),
+		"BRIDGE_NO_TERM_FALLBACK=1",
+		"BRIDGE_PICKER_FIXTURE=bridge",
+		"BRIDGE_DEFAULT_AGENT=claude",
+		"HERDR_ENV=1",
+		"HERDR_BIN_PATH="+bin,
+	), extra...)
+	return cmd
+}
+
+// pickerEntryPoints are the two argv shapes that open a picker: the bare
+// preflight and the local+remote one. Both must route the selection the same
+// way, so every picker test below runs over both.
+var pickerEntryPoints = []struct {
+	name string
+	args []string
+}{
+	{"local picker", nil},
+	{"remote picker", []string{"-r"}},
+}
+
+func TestPreflightPickerUnderHerdr_Selection_LaunchesIntoAHerdrTab(t *testing.T) {
+	for _, tt := range pickerEntryPoints {
+		t.Run(tt.name, func(t *testing.T) {
+			bin, logPath := fakeHerdr(t, `{"result":{"agents":[]}}`)
+			out, err := herdrPickerCmd(t, bin, tt.args).Output()
+			if err != nil {
+				t.Fatalf("run: %v\n%s", err, out)
+			}
+			if got := strings.TrimSpace(string(out)); got != "cancel" {
+				t.Errorf("directive = %q, want cancel", got)
+			}
+			lines := herdrLog(t, logPath)
+			if !logHasPrefix(lines, "tab create") {
+				t.Errorf("no tab create in %v", lines)
+			}
+			started := false
+			for _, l := range lines {
+				if strings.HasPrefix(l, "agent start") && strings.Contains(l, "--kind claude") {
+					started = true
+				}
+			}
+			if !started {
+				t.Errorf("no `agent start … --kind claude` in %v", lines)
+			}
+		})
+	}
+}
+
+func TestPreflightPickerUnderHerdr_LauncherTmuxOptOut_EmitsTmuxExec(t *testing.T) {
+	for _, tt := range pickerEntryPoints {
+		t.Run(tt.name, func(t *testing.T) {
+			bin, logPath := fakeHerdr(t, `{"result":{"agents":[]}}`)
+			out, err := herdrPickerCmd(t, bin, tt.args, "BRIDGE_LAUNCHER=tmux").Output()
+			if err != nil {
+				t.Fatalf("run: %v\n%s", err, out)
+			}
+			if got := strings.TrimSpace(string(out)); !strings.HasPrefix(got, "exec:tmux new-session -A -s ") {
+				t.Errorf("directive = %q, want the tmux exec directive", got)
+			}
+			if _, err := os.Stat(logPath); err == nil {
+				t.Errorf("herdr was invoked despite BRIDGE_LAUNCHER=tmux: %v", herdrLog(t, logPath))
+			}
+		})
+	}
+}
+
 // herdrLog reads the fake CLI's argv log as lines.
 func herdrLog(t *testing.T, path string) []string {
 	t.Helper()

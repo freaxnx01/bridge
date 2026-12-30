@@ -231,7 +231,12 @@ func agentListJSON(cwds []string) []byte {
 func (s *scriptedRunner) argvFor(group, sub string) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, a := range s.calls {
+	return argvFor(s.calls, group, sub)
+}
+
+// argvFor returns the first recorded invocation of "<group> <sub>", or nil.
+func argvFor(calls [][]string, group, sub string) []string {
+	for _, a := range calls {
 		if len(a) >= 2 && a[0] == group && a[1] == sub {
 			return a
 		}
@@ -767,6 +772,76 @@ func TestLaunch_NonAgentSpecRelaunched_FocusesTheLabelledTabInsteadOfCreating(t 
 	sr.mu.Unlock()
 	if creates != 1 {
 		t.Errorf("tab create calls = %d, want 1 — an agent-less tab must still be found by its slot label", creates)
+	}
+}
+
+// staleTabRunner answers the three lookups for a slot whose agent has exited
+// while its tab stayed open: `agent list` reports the tab's pane with no agent
+// field, and `tab list` still carries the slot label.
+func staleTabRunner(calls *[][]string) Runner {
+	return func(_ context.Context, args ...string) ([]byte, error) {
+		*calls = append(*calls, args)
+		switch args[0] + " " + args[1] {
+		case "agent list":
+			return []byte(`{"id":"x","result":{"agents":[{"agent_status":"unknown","cwd":"/repos/bridge","pane_id":"w3:p7","tab_id":"w3:t7","workspace_id":"w3"}],"type":"agent_list"}}`), nil
+		case "tab list":
+			return []byte(`{"id":"x","result":{"tabs":[{"tab_id":"w3:t7","label":"bridge","workspace_id":"w3"}],"type":"tab_list"}}`), nil
+		}
+		return []byte(`{"id":"x","result":{"type":"ok"}}`), nil
+	}
+}
+
+// A slot whose agent exited but whose tab is still open is not a live session —
+// `agent list` reports a bare pane, which Live() skips — yet the tab-label
+// fallback still resolves it. Focusing that tab and reporting success would
+// land the user in an empty shell having asked for an agent (`bridge <repo>
+// --agent claude` says so outright), so the launch starts the agent in the
+// tab's own pane rather than treating the tab as the session.
+func TestLaunch_TabOutlivedItsAgent_StartsTheAgentInThatTabsPane(t *testing.T) {
+	var calls [][]string
+	c := &Client{Run: staleTabRunner(&calls), Workspace: "w3", retryDelay: time.Millisecond}
+	plan, err := c.Launch("bridge", "/repos/bridge", agents.AgentSpec{Name: "claude", Bin: "claude"})
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if err := plan.Run()(context.Background()); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	start := argvFor(calls, "agent", "start")
+	if start == nil {
+		t.Fatal("the agent was never started — the stale tab was only focused")
+	}
+	if got := strings.Join(start, " "); !strings.Contains(got, "--pane w3:p7") {
+		t.Errorf("agent start = %q, want it targeting the stale tab's pane w3:p7", got)
+	}
+	if argvFor(calls, "tab", "create") != nil {
+		t.Error("a second tab was created for a slot that already has one")
+	}
+	if got := strings.Join(calls[len(calls)-1], " "); got != "tab focus w3:t7" {
+		t.Errorf("last call = %q, want the revived tab to be focused", got)
+	}
+}
+
+// The revival above is for Herdr agent kinds only. `code` runs via `pane run`,
+// so Herdr never registers an agent for it and its tab always looks stale —
+// starting an agent there would turn every repeat launch of the editor into a
+// claude session.
+func TestLaunch_TabOutlivedItsAgent_NonAgentSpecIsOnlyFocused(t *testing.T) {
+	var calls [][]string
+	c := &Client{Run: staleTabRunner(&calls), Workspace: "w3", retryDelay: time.Millisecond}
+	plan, err := c.Launch("bridge", "/repos/bridge", agents.AgentSpec{Name: "code", Bin: "code", Args: []string{"."}})
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if err := plan.Run()(context.Background()); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if argvFor(calls, "agent", "start") != nil {
+		t.Error("code is not a Herdr agent kind — it must not go through agent start")
+	}
+	if got := strings.Join(calls[len(calls)-1], " "); got != "tab focus w3:t7" {
+		t.Errorf("last call = %q, want %q", got, "tab focus w3:t7")
 	}
 }
 
