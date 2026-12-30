@@ -464,9 +464,9 @@ The host's billing label is applied before step 1, so a billing failure leaves
 no `ai:retrying` behind.
 
 A failure stops the sequence and the error names the step. `ai:failed` is never
-touched; the next run report replaces the status label. (`workflow_dispatch`
-would be simpler, but the consumer `agent.yml` has no such trigger —
-agent-workflow #351.)
+touched; the next run report replaces the status label. (A
+`workflow_dispatch` would be simpler, and this repo's `agent.yml` has had that
+trigger since #550, but a consumer's `agent.yml` may not.)
 
 **Ordering and caps.** Retries go through the same `Order` ladder, the same
 nightly / global / per-repo / lane caps and the same budget rung as new
