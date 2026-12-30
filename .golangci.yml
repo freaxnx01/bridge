@@ -2,8 +2,9 @@
 # .github/workflows/go.yml) and branch protection require this to pass.
 #
 # Policy: the standard linter set (errcheck, govet, ineffassign, staticcheck,
-# unused) plus three low-noise, high-value additions — bodyclose (net/http
-# bodies are closed), errorlint (correct %w wrapping and errors.Is/As usage, per
+# unused) plus four low-noise, high-value additions — bodyclose (net/http
+# bodies are closed), depguard (the internal package boundaries, see
+# settings.depguard), errorlint (correct %w wrapping and errors.Is/As usage, per
 # CLAUDE.md) and unconvert (redundant type conversions). errcheck stays
 # meaningful for resource handles (Close/Release/Remove)
 # but excludes user-facing CLI writes (fmt.Fprint*) — per the Go stack overlay,
@@ -16,9 +17,71 @@ linters:
   default: standard
   enable:
     - bodyclose   # response/request bodies are closed (net/http)
+    - depguard    # package boundaries, see settings.depguard
     - errorlint   # correct %w wrapping and errors.Is/As usage (see CLAUDE.md)
     - unconvert   # redundant type conversions
   settings:
+    depguard:
+      rules:
+        store:
+          list-mode: lax
+          files:
+            - "**/internal/store/**"
+          allow:
+            - github.com/freaxnx01/bridge/internal/store
+          deny:
+            - pkg: github.com/freaxnx01/bridge/internal
+              desc: "store is the bottom layer: no internal imports"
+        forge:
+          list-mode: lax
+          files:
+            - "**/internal/forge/**"
+          allow:
+            - github.com/freaxnx01/bridge/internal/forge
+            - github.com/freaxnx01/bridge/internal/store
+          deny:
+            - pkg: github.com/freaxnx01/bridge/internal
+              desc: "forge may import only internal/store"
+        core:
+          list-mode: lax
+          files:
+            - "**/internal/core/**"
+          allow:
+            - github.com/freaxnx01/bridge/internal/core
+            - github.com/freaxnx01/bridge/internal/forge
+            - github.com/freaxnx01/bridge/internal/store
+          deny:
+            - pkg: github.com/freaxnx01/bridge/internal
+              desc: "core may import only internal/forge and internal/store"
+        dispatch:
+          list-mode: lax
+          files:
+            - "**/internal/dispatch/**"
+          allow:
+            - github.com/freaxnx01/bridge/internal/dispatch
+            - github.com/freaxnx01/bridge/internal/forge
+            - github.com/freaxnx01/bridge/internal/store
+            - github.com/freaxnx01/bridge/internal/usage
+          deny:
+            - pkg: github.com/freaxnx01/bridge/internal
+              desc: "dispatch may import only internal/forge, store and usage"
+        surfaces:
+          list-mode: lax
+          files:
+            - "!$test"
+            - "**/internal/api/**"
+            - "**/internal/mcp/**"
+            - "**/internal/nav/**"
+            - "**/internal/tui/**"
+          deny:
+            - pkg: github.com/freaxnx01/bridge/internal/api
+              desc: "a surface must not import another surface"
+            - pkg: github.com/freaxnx01/bridge/internal/mcp
+              desc: "a surface must not import another surface"
+            - pkg: github.com/freaxnx01/bridge/internal/nav
+              desc: "a surface must not import another surface"
+            - pkg: github.com/freaxnx01/bridge/internal/tui
+              desc: "a surface must not import another surface"
     errcheck:
       exclude-functions:
         - fmt.Fprint
