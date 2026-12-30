@@ -47,11 +47,14 @@ compared in constant time. Alternatively `--auth=oauth` makes bridge its own
 OAuth 2.1 authorization server for Claude custom connectors; see the
 README's [`--auth=oauth`](../README.md#--authoauth) section.
 
-Every confirmed write (`confirm: true`) is appended to an audit log with
-outcome `success`, `error`, or `refused` — a policy gate turned it down before
-the forge was called (`put_file`'s path allowlist or missing `sha`,
-`update_repo`'s `archived: true` without `--allow-destructive`). Drafts
-(`confirm: false`) are never logged, denied ones included. Location:
+Every confirmed write (`confirm: true`) that reaches a policy gate or the forge
+is appended to an audit log with outcome `success`, `error`, or `refused` — a
+policy gate turned it down before the forge was called (`put_file`'s path
+allowlist or missing `sha`, `update_repo`'s `archived: true` without
+`--allow-destructive`). A call rejected before that — missing required
+arguments, or a `forge` that isn't configured or can't write files — leaves no
+entry at all. Drafts (`confirm: false`) are never logged, denied ones
+included. Location:
 `$BRIDGE_AUDIT_LOG_PATH`, else `$XDG_STATE_HOME/bridge/audit.jsonl`,
 else `~/.local/state/bridge/audit.jsonl`.
 
@@ -92,7 +95,7 @@ and listens until `SIGINT`/`SIGTERM` (graceful shutdown, 10s drain).
 |---|---|---|
 | `--port` | `7788` | Port to listen on |
 | `--host` | `127.0.0.1` | Host to bind. Combining `--no-auth` with a non-loopback host is rejected at startup |
-| `--read-only` | `false` | Omits every write tool — each row above marked *Not registered when `--read-only`*. They're never registered, not just gated |
+| `--read-only` | `false` | Omits all write tools entirely (`create_issue`, `close_issue`, `update_issue`, `add_labels`, `comment_issue`, `set_milestone`, `create_repo`, `update_repo`, `put_file`). They're never registered, not just gated |
 | `--allow-destructive` | `false` | Lets confirmed destructive changes run. Today that's only `update_repo` with `archived: true` |
 | `--auth` | `static` | `static` (bearer token from `BRIDGE_MCP_TOKEN`) or `oauth` (see the README). `--no-auth` with `--auth=oauth` is a startup error |
 | `--no-auth` | `false` | Skips the bearer check. **Loopback only** — the server refuses to start otherwise |
