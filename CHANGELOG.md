@@ -257,6 +257,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `bridge dispatch`: an issue whose plan edits files under `.github/workflows/`
+  is skipped with `plan edits workflow files` unless the repo's `agent.yml` sets
+  `app-token-workflows-write: true`. The pipeline cannot push such files, so the
+  run lost its finished work. The skip uses no slot, covers retries, and shows in
+  the journal, `--dry-run` and the cockpit's Ready column. (#555)
 - Under Herdr, launching a repo whose tab outlived its agent — the agent
   exited, the tab stayed open — now starts the requested agent instead of
   focusing an empty shell and reporting success. The agent starts in that tab;

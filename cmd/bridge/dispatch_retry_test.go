@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -368,6 +369,9 @@ type retryFixture struct {
 	runs      string // JSON array for the workflow_runs field
 	prs       string // JSON array for GET …/pulls
 	failWrite string // "METHOD path" answered with 500
+
+	agentYAML       string // served as agent.yml when agentYAMLStatus is 200
+	agentYAMLStatus int    // 0: the tick must not read agent.yml at all
 }
 
 const retryIssueJSON = `{"number":43,"title":"T",` +
@@ -461,6 +465,10 @@ func newRetryGithub(t *testing.T, f retryFixture) (*httptest.Server, *writeLog) 
 			w.Write([]byte(eligibleIssueJSON))
 		case r.Method == "GET" && r.URL.Path == "/repos/freaxnx01/bridge/issues/41/comments":
 			w.Write([]byte(`[]`))
+		case f.agentYAMLStatus != 0 && call == "GET /repos/freaxnx01/bridge/contents/.github/workflows/agent.yml":
+			w.WriteHeader(f.agentYAMLStatus)
+			json.NewEncoder(w).Encode(map[string]string{
+				"content": base64.StdEncoding.EncodeToString([]byte(f.agentYAML))})
 		default:
 			t.Errorf("unexpected request: %s", call)
 		}
