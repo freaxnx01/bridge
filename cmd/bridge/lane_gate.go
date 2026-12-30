@@ -21,6 +21,14 @@ func resolveGate(ctx context.Context, clients *dispatchClients, repos []dispatch
 	return dispatchrun.ResolveGate(ctx, repos, lanes, now, fetchAgentWorkflowWith(clients), laneGatePath())
 }
 
+// resolveWorkflowPush answers, for every repo with a candidate whose plan
+// writes workflow files, whether its agent.yml lets the pipeline push them.
+func resolveWorkflowPush(ctx context.Context, clients *dispatchClients, repos []dispatch.RepoInput,
+	retries []dispatch.Candidate) dispatch.WorkflowPushState {
+	cands := append(dispatch.CollectCandidates(repos), retries...)
+	return dispatchrun.ResolveWorkflowPush(ctx, cands, fetchAgentWorkflowWith(clients))
+}
+
 // fetchAgentWorkflowWith is the real fetcher, reading each repo through its own
 // owner's client. An unresolvable client is an error rather than "not found":
 // both fall back to human review, but only one of them should ever be cached.

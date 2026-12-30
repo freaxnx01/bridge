@@ -238,6 +238,8 @@ func newPreviewTick(fetch fetchWeekly, lookupIn previewTokenLookup) func(ctx con
 			return dispatch.Tick{}, err
 		}
 		gate := resolveGate(ctx, clients, repos, cfg.Lanes, now)
+		// The preview runs no retry pass, so only fresh candidates are weighed.
+		workflowPush := resolveWorkflowPush(ctx, clients, repos, nil)
 		usedUSD, usedKnown := previewBudget(cfg, dispatch.NextActingInstant(cfg, now), now)
 		// The reading is the current one even when the previewed window opens
 		// after the weekly reset, so the board can show a block that will be
@@ -248,7 +250,7 @@ func newPreviewTick(fetch fetchWeekly, lookupIn previewTokenLookup) func(ctx con
 			slog.Warn("dispatch preview: cannot read weekly Claude usage — the board will show dispatch blocked", "error", err)
 		}
 		return dispatch.Evaluate(dispatch.TickInput{
-			Repos: repos, Config: cfg, State: state, Gate: gate,
+			Repos: repos, Config: cfg, State: state, Gate: gate, WorkflowPush: workflowPush,
 			UsedUSD: usedUSD, UsedKnown: usedKnown, Weekly: weekly,
 			Now: now, Mode: dispatch.GateNextWindow,
 		}), nil

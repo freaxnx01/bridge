@@ -295,6 +295,7 @@ func runTick(cmd *cobra.Command, rec *dispatch.JournalRecord) error {
 
 	gate := resolveGate(ctx, clients, repos, cfg.Lanes, now)
 	retries, retrySkips := collectRetriesForTick(ctx, clients, repos, now, cfg.Limits.MaxAttempts, cfg.PipelineBots)
+	workflowPush := resolveWorkflowPush(ctx, clients, repos, retries)
 
 	// The rung is keyed on what it guards, not on --auto: a manual tick burns
 	// the same quota, and a pre-dawn tick burns the window the operator will
@@ -320,7 +321,7 @@ func runTick(cmd *cobra.Command, rec *dispatch.JournalRecord) error {
 		mode = dispatch.GateNow
 	}
 	tick := dispatch.Evaluate(dispatch.TickInput{
-		Repos: repos, Config: cfg, State: state, Gate: gate,
+		Repos: repos, Config: cfg, State: state, Gate: gate, WorkflowPush: workflowPush,
 		Retries: retries, RetrySkips: retrySkips, RetryOnly: dispatchRetryOnly,
 		UsedUSD: usedUSD, UsedKnown: usedKnown, Weekly: weekly, Now: now, Mode: mode,
 	})

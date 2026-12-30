@@ -141,6 +141,16 @@ The cap value is `limits.max_attempts` (default `2`, matching agent-workflow's d
 
 **What the operator gives up.** A capped *retry* candidate is refused before the label swap, so the pipeline never runs and never parks it: the issue keeps `ai-implement` + `ai:failed` and is re-evaluated (and re-skipped) every tick. No label records that, and a capped issue is not a gate candidate either, so it gets no Ready-column badge. What it does get is a card: the cockpit's inbox shows it under **Parked** with reason `attempt cap N/M`, derived from the thread the inbox already reads against the same `limits.max_attempts` (see [`cockpit.md`](cockpit.md)) — bridge still writes no `parked` label. Unparking by hand means clearing `ai-implement`/`ai:failed` or raising `MAX_ATTEMPTS` on both sides.
 
+### Plans that edit workflow files
+
+The pipeline's App token cannot push files under `.github/workflows/` unless the repo's `agent.yml` sets `app-token-workflows-write: true` on its implement job (freaxnx01/agent-workflow#469). Without it a run finishes its work and loses it at the push. So a candidate, fresh or from the retry pass, whose `## Implementation Plan` creates, edits, renames or deletes such a file is skipped with reason `plan edits workflow files`. It consumes no `per_repo`, night or lane slot.
+
+Bridge reads the plan by the same rules as `/gh:implement` (agent-workflow's `scripts/lib/plan-workflows.sh`): only the file-list lines and `**Files:**` blocks count, not prose, code blocks or `Test:` entries. The two are separate implementations, so a rule change there has to be ported to `internal/dispatch/workflow_plan.go`.
+
+`agent.yml` is read once per tick, and only for a repo with such a candidate. The answer is not cached, so an opt-in takes effect on the next tick. If the read fails, the candidate is skipped for that tick with reason `agent.yml unreadable`.
+
+Two ways forward: set the input (the App also needs the Workflows permission), or take the workflow files out of the plan and commit them by hand after the merge.
+
 ## Priority
 
 Issues are sorted by a five-rung ladder before applying caps:
@@ -425,6 +435,9 @@ post no marker, so they never produce a candidate.
 Each candidate then costs one `GetIssue` (its comment thread, for the marker) on
 top of one `ListWorkflowRuns` per repo that has any candidate at all.
 
+A retry candidate whose plan edits workflow files is skipped as described in
+"Plans that edit workflow files" above, before the label swap.
+
 **In flight** is the rule the cockpit's inbox uses, shared from
 `internal/dispatch/inflight.go`: a workflow run with `event: issues`, status
 `queued` or `in_progress`, and a display title equal to the issue's. If the run
@@ -630,7 +643,7 @@ One record, line-wrapped here for reading:
 |---|---|
 | `dispatched` | live, and the run is booked in the spend ledger. A dispatch whose follow-up comment failed still counts: the label is the pipeline's trigger, so the run is real |
 | `would_dispatch` | the tick was `--dry-run`, or the candidate's lane is `dry_run`. Nothing was applied |
-| `skipped` | a cap, the window, or the retry pass declined it; `reason` says which |
+| `skipped` | a cap, the window, the workflow-file check or the retry pass declined it; `reason` says which |
 | `not_applied` | live, meant to dispatch, and never booked — the label did not land. The tick's `error` says why |
 
 **`budget`** is present only when the rung is on for that tick (see "Usage-budget rung" above). `known: false` means usage could not be measured, which is what makes the rung refuse everything — it is never the same as a measured zero.
