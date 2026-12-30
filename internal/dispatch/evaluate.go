@@ -27,6 +27,11 @@ type TickInput struct {
 	Config Config
 	State  State
 	Gate   GateState
+	// WorkflowPush says, per RepoKey, whether the pipeline's App token may push
+	// files under .github/workflows/. A repo missing from it counts as denied:
+	// reading agent.yml costs a forge call, so the caller does it, and a repo
+	// nobody read must not be dispatched into a push the forge will refuse.
+	WorkflowPush WorkflowPushState
 	// Retries are the retry pass's candidates and RetrySkips the rows it
 	// decided before the caps ran. Collecting them costs forge reads, so the
 	// caller does it; Evaluate only orders and bounds them.
@@ -117,9 +122,9 @@ func Evaluate(in TickInput) Tick {
 		DispatchedByLane:  LaneCounts(in.State, in.Config, at),
 	}, budget)
 	decisions = MergeInOrder(ordered, decisions, outOfWindow)
-	// The retry pass's own skips and the attempt-cap skips never reached
-	// ApplyCaps, so they are not in `ordered` either. They are reported in
-	// every mode and applied in none.
+	// The retry pass's own skips, the attempt-cap skips and the workflow-file
+	// holds never reached ApplyCaps, so they are not in `ordered` either. They
+	// are reported in every mode and applied in none.
 	decisions = append(decisions, lanedSkips(in, capped)...)
 	attachRanks(decisions, ordered, in.Config.RepoPriority)
 
@@ -156,17 +161,22 @@ func Evaluate(in TickInput) Tick {
 // then the new dispatches, each ordered on its own. Retries lead because a
 // failed issue already carries a run's worth of sunk cost, so finishing it
 // beats starting something new under the same caps.
+//
+// The second return is the rows that never enter the ladder: the attempt-cap
+// skips, and the candidates held because their plan edits workflow files.
 func orderedCandidates(in TickInput) ([]Candidate, []Decision) {
-	retries := slices.Clone(in.Retries)
+	retries, heldRetries := HoldWorkflowPlans(in.Retries, in.WorkflowPush)
 	AssignLanes(retries, in.Config.Lanes, in.Gate)
 	ordered := Order(retries, in.Config.RepoPriority)
 	if in.RetryOnly {
-		return ordered, nil
+		return ordered, heldRetries
 	}
 	fresh, capped := ApplyAttemptCap(CollectCandidates(in.Repos), in.Repos,
 		in.Config.Limits.MaxAttempts, in.Config.PipelineBots)
+	fresh, heldFresh := HoldWorkflowPlans(fresh, in.WorkflowPush)
 	AssignLanes(fresh, in.Config.Lanes, in.Gate)
-	return append(ordered, Order(fresh, in.Config.RepoPriority)...), capped
+	return append(ordered, Order(fresh, in.Config.RepoPriority)...),
+		slices.Concat(heldRetries, capped, heldFresh)
 }
 
 // lanedSkips resolves the lanes of the retry skips followed by the attempt-cap
