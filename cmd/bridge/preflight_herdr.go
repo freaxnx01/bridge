@@ -59,8 +59,7 @@ func launchViaBackend(ctx context.Context, out io.Writer, b launcher.Backend, sl
 // is worse than skipping a pull that was not needed.
 //
 // A Herdr tab that outlived its agent is deliberately not live: nothing runs in
-// it, so the pull is safe, and the launch that follows starts the agent in that
-// same tab rather than creating a second one (internal/herdr/backend.go).
+// it, so the pull is safe before the launch that follows starts the agent again.
 func backendSlotLive(b launcher.Backend, slot string) bool {
 	sessions, err := b.Live()
 	if err != nil {
@@ -72,6 +71,12 @@ func backendSlotLive(b launcher.Backend, slot string) bool {
 		}
 	}
 	return false
+}
+
+// skipPreLaunchSync reports whether the pre-launch `git pull` must not run for
+// slot. It asks the backend only when the pull is not already disabled.
+func skipPreLaunchSync(b launcher.Backend, slot string, noSync bool) bool {
+	return noSync || os.Getenv("BRIDGE_NO_SYNC") != "" || backendSlotLive(b, slot)
 }
 
 // herdrLaunchTimeout bounds a shell-path Herdr launch. Herdr's own busy-pane
@@ -95,7 +100,7 @@ const herdrLaunchTimeout = 60 * time.Second
 // (internal/herdr/backend.go): a shell in the right directory beats tearing
 // down the user's work area, and the next launch of the slot reuses that tab.
 func runHerdrLaunch(out, notice io.Writer, b launcher.Backend, slot, dir string, spec agents.AgentSpec) error {
-	fmt.Fprintf(notice, "bridge: opening %s in Herdr with %s (this can take a few seconds)…\n", slot, spec.Name)
+	fmt.Fprintf(notice, "bridge: opening or focusing %s in Herdr with %s (starting an agent can take a few seconds)…\n", slot, spec.Name)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, herdrLaunchTimeout)
@@ -110,7 +115,7 @@ func runHerdrLaunch(out, notice io.Writer, b launcher.Backend, slot, dir string,
 // so without this a reattach would `git pull` under the running agent — the
 // thing #90 guards against.
 func herdrOpen(out, notice io.Writer, b launcher.Backend, t launchTarget, noSync bool) error {
-	finalizeLaunch(&t, noSync || backendSlotLive(b, t.Slot))
+	finalizeLaunch(&t, skipPreLaunchSync(b, t.Slot, noSync))
 	return runHerdrLaunch(out, notice, b, t.Slot, t.WorkDir, t.Spec)
 }
 
@@ -122,7 +127,7 @@ func herdrOpen(out, notice io.Writer, b launcher.Backend, t launchTarget, noSync
 // server is unreachable, which the user needs to hear about.
 func herdrPickerLaunch(out, notice io.Writer, b launcher.Backend, repo core.Repo) error {
 	slot := slotIDFor(repo, "")
-	maybePreLaunchSync(repo.Path, slot, backendSlotLive(b, slot))
+	maybePreLaunchSync(repo.Path, slot, skipPreLaunchSync(b, slot, false))
 	spec, ok := resolveDefaultAgent()
 	if !ok {
 		return shellbridge.EmitCD(out, repo.Path)

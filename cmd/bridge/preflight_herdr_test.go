@@ -19,6 +19,7 @@ type fakeBackend struct {
 	live      []core.Session
 	liveErr   error
 	launched  []string // slots passed to Launch
+	liveCalls int      // number of Live lookups
 }
 
 func (f *fakeBackend) Launch(slot, dir string, spec agents.AgentSpec) (launcher.Plan, error) {
@@ -26,7 +27,10 @@ func (f *fakeBackend) Launch(slot, dir string, spec agents.AgentSpec) (launcher.
 	return f.plan, f.launchErr
 }
 func (f *fakeBackend) Attach(string) (launcher.Plan, error) { return f.plan, nil }
-func (f *fakeBackend) Live() ([]core.Session, error)        { return f.live, f.liveErr }
+func (f *fakeBackend) Live() ([]core.Session, error) {
+	f.liveCalls++
+	return f.live, f.liveErr
+}
 
 var testSpec = agents.AgentSpec{Name: "claude", Bin: "claude"}
 
@@ -138,6 +142,34 @@ func TestRunHerdrLaunch_BlockingLaunch_AnnouncesItselfOnTheNoticeWriter(t *testi
 	}
 	if out.String() != "cancel\n" {
 		t.Errorf("directive = %q; the notice must not reach stdout", out.String())
+	}
+}
+
+func TestSkipPreLaunchSync(t *testing.T) {
+	tests := []struct {
+		name      string
+		noSync    bool
+		env       string
+		live      []core.Session
+		want      bool
+		wantCalls int
+	}{
+		{"flag set: no lookup", true, "", nil, true, 0},
+		{"BRIDGE_NO_SYNC set: no lookup", false, "1", nil, true, 0},
+		{"slot live", false, "", []core.Session{{SlotID: "bridge"}}, true, 1},
+		{"slot not live", false, "", nil, false, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("BRIDGE_NO_SYNC", tt.env)
+			b := &fakeBackend{live: tt.live}
+			if got := skipPreLaunchSync(b, "bridge", tt.noSync); got != tt.want {
+				t.Errorf("skipPreLaunchSync = %v, want %v", got, tt.want)
+			}
+			if b.liveCalls != tt.wantCalls {
+				t.Errorf("Live lookups = %d, want %d", b.liveCalls, tt.wantCalls)
+			}
+		})
 	}
 }
 

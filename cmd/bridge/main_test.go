@@ -29,7 +29,7 @@ func TestMain(m *testing.M) {
 	// so a run inside a Herdr pane would otherwise send every `exec:tmux`
 	// preflight test down the Herdr branch (#274) and fail assertions that have
 	// nothing to do with Herdr. Tests that want it set it in cmd.Env explicitly.
-	for _, k := range []string{"HERDR_ENV", "BRIDGE_LAUNCHER", "HERDR_WORKSPACE_ID", "HERDR_BIN_PATH"} {
+	for _, k := range []string{"HERDR_ENV", "BRIDGE_LAUNCHER", "HERDR_WORKSPACE_ID", "HERDR_PANE_ID", "HERDR_BIN_PATH"} {
 		os.Unsetenv(k)
 	}
 

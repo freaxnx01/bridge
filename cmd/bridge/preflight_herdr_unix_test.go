@@ -257,3 +257,42 @@ func TestPreflightOpenUnderHerdr_LauncherTmuxOptOut_EmitsTmuxExec(t *testing.T) 
 		t.Errorf("herdr was invoked despite BRIDGE_LAUNCHER=tmux: %v", herdrLog(t, logPath))
 	}
 }
+
+// The most natural relaunch: the agent exited, its tab is still open, and the
+// user types `bridge <repo>` in that tab's own shell. That pane is running this
+// very command, so the agent needs a tab of its own.
+func TestPreflightOpenUnderHerdr_CalledFromTheSlotsOwnStaleTab_StartsTheAgentInANewTab(t *testing.T) {
+	root := writeFakeRepos(t)
+	dir := t.TempDir()
+	bin, logPath := filepath.Join(dir, "herdr"), filepath.Join(dir, "herdr.log")
+	script := fmt.Sprintf(`#!/bin/sh
+printf '%%s\n' "$*" >> %q
+case "$1 $2" in
+  "agent list") printf '%%s\n' '{"result":{"agents":[]}}' ;;
+  "tab list") printf '%%s\n' '{"result":{"tabs":[{"tab_id":"w1:t1","label":"bridge"}]}}' ;;
+  "pane list") printf '%%s\n' '{"result":{"panes":[{"pane_id":"w1:p1","tab_id":"w1:t1","cwd":"%s"}]}}' ;;
+  "tab create") printf '%%s\n' '{"result":{"root_pane":{"pane_id":"w1:p9","tab_id":"w1:t9"},"tab":{"tab_id":"w1:t9","label":"bridge"}}}' ;;
+  *) printf '%%s\n' '{"result":{}}' ;;
+esac
+`, logPath, filepath.Join(root, "github/freaxnx01/public/bridge"))
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := herdrOpenCmd(t, bin, "BRIDGE_REPOS_ROOT="+root, "HERDR_PANE_ID=w1:p1").Output()
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
+	}
+	if got := strings.TrimSpace(string(out)); got != "cancel" {
+		t.Errorf("directive = %q, want cancel", got)
+	}
+	lines := herdrLog(t, logPath)
+	started := false
+	for _, l := range lines {
+		if strings.HasPrefix(l, "agent start") {
+			started = strings.Contains(l, "--pane w1:p9")
+		}
+	}
+	if !started {
+		t.Errorf("the agent was not started in the new tab's pane w1:p9: %v", lines)
+	}
+}

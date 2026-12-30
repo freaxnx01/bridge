@@ -256,10 +256,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Under Herdr, launching a repo whose tab outlived its agent — the agent
-  exited, the tab stayed open — now starts the requested agent in that tab
-  instead of focusing an empty shell and reporting success. Affects `bridge
-  nav` and the `bridge <repo>` shell path alike; a `code` tab, which is no
-  Herdr agent, is still only focused. (#274)
+  exited, the tab stayed open — now starts the requested agent instead of
+  focusing an empty shell and reporting success. The agent starts in that tab;
+  if the tab's only shell is the one bridge was called from, or has moved to
+  another directory, it gets a new tab. A tab whose pane is busy is focused and
+  reported as an error at once. Affects `bridge nav` and the `bridge <repo>`
+  shell path alike; launching `code`, which is no Herdr agent, still only
+  focuses the tab. (#274)
 - `repo-meta.json`: a description or topic cleared on GitHub (or a description
   cleared on GitLab or Forgejo) is now removed on refresh, instead of matching
   keyword lookups forever (#321).

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -50,16 +52,14 @@ func (c *Client) Live() ([]core.Session, error) {
 // focusTarget is where a slot's session lives. An agent occupies a pane, so
 // pane is the precise handle and is set whenever a live agent matched; tab is
 // the fallback for a tab hosting no agent, which has no pane worth focusing.
-// Exactly one of pane and tab is set.
+// Exactly one of the two is set.
 //
-// tabPane accompanies tab: it is that tab's own agent-less pane, when `agent
-// list` reported one. Focusing never needs it — a tab focus is the whole of
-// that operation — but a launch does, because a tab whose agent has exited is
-// a tab the requested agent can be started in rather than merely focused.
+// freePane accompanies tab when staleTabTarget found a pane of that tab in which
+// a launch can start its agent.
 type focusTarget struct {
-	pane    string
-	tab     string
-	tabPane string
+	pane     string
+	tab      string
+	freePane string
 }
 
 // focusArgs is the herdr CLI invocation that lands the user on the target.
@@ -121,22 +121,10 @@ func (c *Client) targetFor(ctx context.Context, slot string) (focusTarget, error
 	}
 	for _, tb := range tabs {
 		if tb.Label == slot && c.inWorkspace(tb.WorkspaceID) {
-			return focusTarget{tab: tb.TabID, tabPane: barePaneIn(agentsLive, tb.TabID)}, nil
+			return focusTarget{tab: tb.TabID}, nil
 		}
 	}
 	return focusTarget{}, fmt.Errorf("%w: %s", ErrNoSession, slot)
-}
-
-// barePaneIn returns the first pane of tab that hosts no agent, or "" when
-// there is none. `herdr agent list` enumerates panes rather than agents, so an
-// agent-less tab's pane id is already in the reply targetFor fetched.
-func barePaneIn(panes []agentInfo, tab string) string {
-	for _, p := range panes {
-		if p.Agent == "" && p.TabID == tab {
-			return p.PaneID
-		}
-	}
-	return ""
 }
 
 // inWorkspace reports whether id belongs to the workspace this client is pinned
@@ -185,9 +173,8 @@ func startBackoff(base time.Duration, attempt int) time.Duration {
 // collapses launches of the same slot that overlap, which the check alone
 // cannot catch because both would pass it before either created a tab.
 //
-// Idempotent is not the same as inert: a slot whose tab outlived its agent is
-// revived in that tab rather than merely focused, so a launch always ends with
-// the requested agent running.
+// Idempotent is not the same as inert: when the slot's tab outlived its agent,
+// the agent is started again, in that tab if one of its panes can host it.
 //
 // Only argument validation is synchronous, so nav can report it at once; every
 // subprocess call happens when the plan runs.
@@ -221,16 +208,15 @@ func (c *Client) launchOnce(ctx context.Context, slot, dir string, spec agents.A
 		// same row during that window would pass its own stale check and open a
 		// duplicate tab, which is precisely what attach-first exists to prevent.
 		target, err := c.targetFor(ctx, slot)
-		if err == nil {
-			// A tab carrying the slot's label but hosting no agent is either a
-			// `pane run` launch (an editor is no Herdr agent kind) or a slot
-			// whose agent has since exited. When an agent was asked for and
-			// that tab has a free pane, start it there: focusing alone would
-			// report success and drop the user on a bare shell, and a launch
-			// asked for the agent, not for the tab.
-			if _, isAgent := agentKinds[spec.Name]; isAgent && target.pane == "" && target.tabPane != "" {
-				return c.startAgentAndFocus(ctx, target.tabPane, target.tab, slot, spec)
+		if _, isAgent := agentKinds[spec.Name]; err == nil && isAgent && target.pane == "" {
+			// Only the label matched. Focusing that tab would report success
+			// without the agent that was asked for.
+			target, err = c.staleTabTarget(ctx, slot, dir)
+			if err == nil && target.freePane != "" {
+				return c.restartAgent(ctx, target, slot, spec)
 			}
+		}
+		if err == nil {
 			return c.call(ctx, nil, target.focusArgs()...)
 		}
 		if !errors.Is(err, ErrNoSession) {
@@ -252,20 +238,103 @@ func (c *Client) launchOnce(ctx context.Context, slot, dir string, spec agents.A
 			cmd := shellQuoteJoin(append([]string{spec.Bin}, spec.Args...))
 			return c.call(ctx, nil, "pane", "run", tab.PaneID, cmd)
 		}
-		return c.startAgentAndFocus(ctx, tab.PaneID, tab.TabID, slot, spec)
+		if err := c.startAgent(ctx, tab.PaneID, slot, spec); err != nil &&
+			!errors.Is(err, ErrAgentNotReady) {
+			// The tab is left in place: a shell in the right directory beats
+			// nothing, and nav reports the error.
+			return err
+		}
+		// Reached on success and on ErrAgentNotReady alike — in the latter case
+		// the agent is up and waiting on a prompt, so the user must see it.
+		return c.call(ctx, nil, "tab", "focus", tab.TabID)
 	}
 }
 
-// startAgentAndFocus starts spec's agent in pane, then brings tab to the front.
+// staleTabTarget decides what a launch does about the tabs labelled slot when no
+// live agent matched the slot by directory:
 //
-// A failed start leaves the tab in place: a shell in the right directory beats
-// nothing, and the caller reports the error. ErrAgentNotReady is not such a
-// failure — the agent is up and waiting on a prompt, so the user must see it.
-func (c *Client) startAgentAndFocus(ctx context.Context, pane, tab, slot string, spec agents.AgentSpec) error {
-	if err := c.startAgent(ctx, pane, slot, spec); err != nil && !errors.Is(err, ErrAgentNotReady) {
+//   - a pane hosts an agent after all (its cwd maps to another slot id): focus it
+//   - a pane is a shell in dir: start the agent there (freePane)
+//   - only bridge's own pane, or shells that moved elsewhere: ErrNoSession, so
+//     the caller opens a new tab. `agent start` can use neither: it needs an idle
+//     shell and takes no cwd
+//   - no pane reported: focus the tab
+func (c *Client) staleTabTarget(ctx context.Context, slot, dir string) (focusTarget, error) {
+	tabs, err := c.tabList(ctx)
+	if err != nil {
+		return focusTarget{}, err
+	}
+	panes, err := c.paneList(ctx)
+	if err != nil {
+		return focusTarget{}, err
+	}
+	labelled := map[string]bool{}
+	var first, free focusTarget
+	for _, tb := range tabs {
+		if tb.Label == slot && c.inWorkspace(tb.WorkspaceID) {
+			labelled[tb.TabID] = true
+			if first.tab == "" {
+				first.tab = tb.TabID
+			}
+		}
+	}
+	seen := false
+	for _, p := range panes {
+		if !labelled[p.TabID] {
+			continue
+		}
+		seen = true
+		if p.Agent != "" {
+			return focusTarget{pane: p.PaneID}, nil
+		}
+		if free.freePane == "" && p.PaneID != c.ownPane && sameDir(p.Cwd, dir) {
+			free = focusTarget{tab: p.TabID, freePane: p.PaneID}
+		}
+	}
+	if free.freePane != "" {
+		return free, nil
+	}
+	if !seen && first.tab != "" {
+		return first, nil
+	}
+	return focusTarget{}, fmt.Errorf("%w: %s", ErrNoSession, slot)
+}
+
+// sameDir reports whether a and b name the same directory, directly or through
+// a symlink.
+func sameDir(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	ai, errA := os.Stat(a)
+	bi, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(ai, bi)
+}
+
+// restartAgent starts spec's agent in the free pane of an existing tab and
+// focuses that tab.
+//
+// It tries once. The backoff in startAgent waits for a new shell to settle; a
+// busy pane here may be running an editor for hours. It opens no second tab
+// either, because another bridge process may be starting the slot's agent in
+// this very pane. The user gets the tab and is told why it holds no agent.
+func (c *Client) restartAgent(ctx context.Context, t focusTarget, slot string, spec agents.AgentSpec) error {
+	args, err := c.startArgs(ctx, t.freePane, slot, spec)
+	if err != nil {
 		return err
 	}
-	return c.call(ctx, nil, "tab", "focus", tab)
+	startErr := c.call(ctx, nil, args...)
+	busy := errors.Is(startErr, ErrPaneBusy)
+	if startErr != nil && !busy && !errors.Is(startErr, ErrAgentNotReady) {
+		return startErr
+	}
+	if err := c.call(ctx, nil, t.focusArgs()...); err != nil {
+		return err
+	}
+	if busy {
+		return fmt.Errorf("focused the existing tab %q, but %s was not started because its pane is busy: %w", slot, spec.Name, startErr)
+	}
+	return nil
 }
 
 // startAgent runs `herdr agent start`, retrying only while the pane reports
@@ -274,20 +343,9 @@ func (c *Client) startAgentAndFocus(ctx context.Context, pane, tab, slot string,
 // agent did start and is blocked, which retrying cannot improve) and any
 // deterministic failure that a retry would only delay.
 func (c *Client) startAgent(ctx context.Context, pane, slot string, spec agents.AgentSpec) error {
-	live, err := c.agentList(ctx)
+	args, err := c.startArgs(ctx, pane, slot, spec)
 	if err != nil {
 		return err
-	}
-	taken := make([]string, 0, len(live))
-	for _, a := range live {
-		if a.Agent != "" {
-			taken = append(taken, a.Agent)
-		}
-	}
-	args := []string{"agent", "start", agentName(slot, taken), "--kind", agentKinds[spec.Name], "--pane", pane}
-	if len(spec.Args) > 0 {
-		args = append(args, "--")
-		args = append(args, spec.Args...)
 	}
 	base := c.retryDelay
 	if base <= 0 {
@@ -312,6 +370,26 @@ func (c *Client) startAgent(ctx context.Context, pane, slot string, spec agents.
 		}
 	}
 	return fmt.Errorf("herdr: pane never became available after %d attempts: %w", startAttempts, lastErr)
+}
+
+// startArgs builds the `agent start` command line for spec's agent in pane.
+func (c *Client) startArgs(ctx context.Context, pane, slot string, spec agents.AgentSpec) ([]string, error) {
+	live, err := c.agentList(ctx)
+	if err != nil {
+		return nil, err
+	}
+	taken := make([]string, 0, len(live))
+	for _, a := range live {
+		if a.Agent != "" {
+			taken = append(taken, a.Agent)
+		}
+	}
+	args := []string{"agent", "start", agentName(slot, taken), "--kind", agentKinds[spec.Name], "--pane", pane}
+	if len(spec.Args) > 0 {
+		args = append(args, "--")
+		args = append(args, spec.Args...)
+	}
+	return args, nil
 }
 
 // shellQuoteJoin joins parts into a single shell-safe command string, quoting
