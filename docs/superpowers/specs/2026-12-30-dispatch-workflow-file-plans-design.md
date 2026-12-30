@@ -94,3 +94,6 @@ one preview test.
   or parked.
 - Each affected repo costs one extra forge read per tick and per preview refresh.
 - Once this is deployed, the `parked` workaround labels in agent-workflow can be removed by hand.
+- The cockpit inbox keeps showing a held retry as a `retry` card, although every tick skips
+  it. Only the attempt cap has a rule that moves such a card to Parked
+  (`internal/cockpit/inbox.go:182`).
