@@ -48,21 +48,22 @@ grep -q '.local/bin' ~/.bashrc || echo 'export PATH="$HOME/.local/bin:$PATH"' >>
 > [step 3 (clone bridge)](#3-install-bridge-binary--shim) first if you're going
 > top-to-bottom, then come back here.
 
-Bridge needs the Go version pinned in `go.mod` (currently **1.26.10**). The repo
-fetches the exact version into `~/.local/go` for you (works on x86_64 and
-arm64, Linux and macOS):
+Bridge needs the Go version on the `go` line of `go.mod`. The repo fetches that
+exact version into `~/.local/go` for you (works on x86_64 and arm64, Linux and
+macOS):
 
 ```bash
 # from the cloned repo dir (step 3):
 just install-go-toolchain
 echo 'export PATH="$HOME/.local/go/bin:$PATH"' >> ~/.bashrc
 exec bash -l
-go version            # → go1.26.10 ...
+go version            # → the version from go.mod's go line
 ```
 
 Install `just` first if missing: `apt/dnf/pacman install just`, or
-`brew install just`. (If your distro already ships Go ≥ 1.26.10 you can skip this
-and use the system Go.)
+`brew install just`. (If your distro already ships that Go version or newer you
+can skip this and use the system Go.) To move the pin forward, see
+[Bumping the Go version](#bumping-the-go-version).
 
 ---
 
@@ -253,6 +254,49 @@ open a new terminal (the running shell still has the old shim function loaded).
 **Working across sessions:** see *Working across sessions* in `CLAUDE.md` —
 fetch before branching, push on commit, isolate concurrent work with
 `bridge -w`, delete branches on merge.
+
+### Bumping the Go version
+
+CI installs exactly the patch named on the `go` line of `go.mod`, so nothing
+upgrades by itself. Bump it when the `govulncheck` job goes red on a reachable
+stdlib advisory — it runs on every PR and on every push to `main` — or when you
+simply want a newer Go patch.
+
+1. Edit only the `go` line (there is no `toolchain` line to keep in sync):
+
+   ```bash
+   go mod edit -go=1.26.N
+   ```
+
+2. Install the new toolchain and confirm it is the one on `PATH`:
+
+   ```bash
+   just install-go-toolchain
+   go version            # → go1.26.N ...
+   ```
+
+3. Verify locally — the CI gates a Go bump can break (the shellcheck/bats job
+   in `tests` does not read `go.mod`, so it is unaffected):
+
+   ```bash
+   go build ./... && go test ./... && go test -tags=e2e ./e2e/... \
+     && govulncheck ./...
+   GOOS=windows GOARCH=amd64 go build -o /tmp/bridge.exe ./cmd/bridge
+   golangci-lint run
+   ```
+
+   `golangci-lint` is the one that reliably trips: a binary built with an older
+   Go refuses a newer `go.mod` ("Go language version … is lower than the
+   targeted Go version"). CI dodges this with `install-mode: goinstall`, which
+   rebuilds it against the `go.mod` toolchain; locally do the same after
+   installing the new Go —
+   `go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.1.6`
+   (match the version pinned in `.github/workflows/go.yml`).
+
+4. Open a PR titled `fix(deps): bump Go to 1.26.N for <GO-ID>` (precedent:
+   #377, #444). It is a `fix` because the shipped binary changes. No build or CI
+   input names the version: every workflow uses `go-version-file: go.mod` and
+   the `justfile` parses the `go` line, so `go.mod` is the only edit.
 
 ---
 
