@@ -2,6 +2,18 @@ name: Claude
 on:
   issues:
     types: [labeled]
+  # retry-dispatch.sh restarts a failed run with `gh workflow run`. Without this
+  # trigger GitHub answers HTTP 422 and the issue stays on ai:failed
+  # (agent-workflow#351).
+  workflow_dispatch:
+    inputs:
+      issue-number:
+        description: Issue number to implement.
+        required: true
+      attempt:
+        description: 1-based retry attempt counter.
+        required: false
+        default: '1'
 
 permissions:            # a reusable workflow can't be granted more than its
   contents: write       # caller; the repo's default GITHUB_TOKEN is read-only,
@@ -12,7 +24,9 @@ permissions:            # a reusable workflow can't be granted more than its
 
 jobs:
   claude:
-    if: github.event.label.name == 'ai-implement'
+    # The label is null on a dispatch, so admit that event too. Keep the label
+    # check, or any label added to any issue starts a run.
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'ai-implement'
     uses: freaxnx01/agent-workflow/.github/workflows/agent-implement.yml@v2
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -27,7 +41,9 @@ jobs:
       PIPELINE_APP_ID: ${{ secrets.PIPELINE_APP_ID }}
       PIPELINE_APP_PRIVATE_KEY: ${{ secrets.PIPELINE_APP_PRIVATE_KEY }}
     with:
-      issue-number: ${{ github.event.issue.number }}
+      # Dispatched inputs are strings; agent-implement.yml types both as number.
+      issue-number: ${{ inputs.issue-number && fromJSON(inputs.issue-number) || github.event.issue.number }}
+      attempt: ${{ inputs.attempt && fromJSON(inputs.attempt) || 1 }}
       agent: claude
       runner-labels: '["ubuntu-latest"]'
       default-model: claude-sonnet-5

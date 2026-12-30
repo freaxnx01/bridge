@@ -8,6 +8,8 @@ import (
 // PathAllowlist is the set of patterns put_file may write to. Each entry is
 // one of:
 //   - "dir/**" — any path under dir/, at any depth (including dir/ itself)
+//   - "dir/**/<glob>" — any path under dir/, at any depth, whose file name
+//     matches <glob> (e.g. the default "docs/**/*.md")
 //   - "*.ext"  — a root-level file (no "/" in the path) matching the glob
 //
 // Anything else is treated as an exact-path match. A nil or empty

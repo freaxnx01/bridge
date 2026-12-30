@@ -180,8 +180,12 @@ func (d Deps) handleUpdateRepo(ctx context.Context, _ *mcp.CallToolRequest, in u
 	}
 	// Archiving blocks all further writes to the repo, so it needs the
 	// destructive-tools gate on top of the normal confirm=true — there is no
-	// path that archives without both.
+	// path that archives without both. The gate runs before ClientFor, so an
+	// archive attempt naming an unconfigured forge is logged as a policy
+	// refusal even though the write could never have reached a forge; the
+	// refusal is the fact worth recording either way.
 	if in.Archived != nil && *in.Archived && !d.AllowDestructive {
+		d.auditLog(audit.Entry{Forge: in.Forge, Owner: in.Owner, Repo: in.Repo, Tool: "update_repo", Confirm: true, Outcome: "refused"})
 		return nil, updateRepoOutput{}, fmt.Errorf("update repo %s/%s: archiving requires the server to run with --allow-destructive", in.Owner, in.Repo)
 	}
 	client := d.ClientFor(in.Forge, in.Owner)
@@ -485,6 +489,12 @@ func (d Deps) handlePutFile(ctx context.Context, _ *mcp.CallToolRequest, in putF
 		allowlist = DefaultPathAllowlist
 	}
 	if !allowlist.Allows(in.Path) {
+		// Checked before the draft gate so a draft can't pretend a forbidden
+		// path is writable; only a confirmed attempt is a policy refusal worth
+		// recording.
+		if in.Confirm {
+			d.auditLog(audit.Entry{Forge: in.Forge, Owner: in.Owner, Repo: in.Repo, Tool: "put_file", Confirm: true, Outcome: "refused"})
+		}
 		return nil, putFileOutput{}, fmt.Errorf("put_file %s/%s/%s: path is not in the allowed set (%s)", in.Owner, in.Repo, in.Path, strings.Join(allowlist, ", "))
 	}
 

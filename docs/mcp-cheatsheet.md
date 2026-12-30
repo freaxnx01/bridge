@@ -47,8 +47,15 @@ compared in constant time. Alternatively `--auth=oauth` makes bridge its own
 OAuth 2.1 authorization server for Claude custom connectors; see the
 README's [`--auth=oauth`](../README.md#--authoauth) section.
 
-Every confirmed write (`confirm: true`) is appended to an audit log, success
-or error: `$BRIDGE_AUDIT_LOG_PATH`, else `$XDG_STATE_HOME/bridge/audit.jsonl`,
+Every confirmed write (`confirm: true`) that reaches a policy gate or the forge
+is appended to an audit log with outcome `success`, `error`, or `refused` — a
+policy gate turned it down before the forge was called (`put_file`'s path
+allowlist or missing `sha`, `update_repo`'s `archived: true` without
+`--allow-destructive`). A call rejected before that — missing required
+arguments, or a `forge` that isn't configured or can't write files — leaves no
+entry at all. Drafts (`confirm: false`) are never logged, denied ones
+included. Location:
+`$BRIDGE_AUDIT_LOG_PATH`, else `$XDG_STATE_HOME/bridge/audit.jsonl`,
 else `~/.local/state/bridge/audit.jsonl`.
 
 ### Request log
@@ -92,7 +99,7 @@ and listens until `SIGINT`/`SIGTERM` (graceful shutdown, 10s drain).
 | `--allow-destructive` | `false` | Lets confirmed destructive changes run. Today that's only `update_repo` with `archived: true` |
 | `--auth` | `static` | `static` (bearer token from `BRIDGE_MCP_TOKEN`) or `oauth` (see the README). `--no-auth` with `--auth=oauth` is a startup error |
 | `--no-auth` | `false` | Skips the bearer check. **Loopback only** — the server refuses to start otherwise |
-| `--put-file-allowlist` | `docs/**/*.md,*.md` | Comma-separated path patterns `put_file` may write to; `.github/**` is always denied regardless |
+| `--put-file-allowlist` | `docs/**/*.md,*.md` | Comma-separated path patterns `put_file` may write to. Each entry is `dir/**` (any path under `dir/`, at any depth, `dir` itself included), `dir/**/<glob>` (any path under `dir/`, at any depth, whose file name matches `<glob>` — as in the default `docs/**/*.md`), a root-level `*.ext` glob (no `/` in the path), or an exact path. `.github/**` is always denied regardless |
 
 ### Environment variables
 

@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   seconds, so it announces itself on stderr first. With neither variable set,
   nothing changes. (#274)
 
+- CI rejects imports that cross bridge's internal package boundaries
+  (`depguard`, #552).
 - `bridge nav`: forget a Recent entry (`x` or Delete) or clear the whole Recent
   list (`X`, then `y` to confirm). Both rewrite the `mru` cache file under its
   existing lock, so the entry stays gone across restarts; every duplicate line
@@ -263,6 +265,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reported as an error at once. Affects `bridge nav` and the `bridge <repo>`
   shell path alike; launching `code`, which is no Herdr agent, still only
   focuses the tab. (#274)
+- `bridge mcp serve`: a confirmed write refused by a policy gate now leaves an
+  audit entry (`"outcome":"refused"`) instead of no trace at all — `put_file`
+  turned down by the path allowlist or the always-denied `.github/**`, and
+  `update_repo` archiving without `--allow-destructive`. Drafts
+  (`confirm: false`) stay unlogged, denied ones included. (#229)
+- **ci:** `agent.yml` accepts the pipeline's retry dispatch (`workflow_dispatch` with `issue-number` and `attempt`), so a failed run is retried instead of dying on HTTP 422 (freaxnx01/agent-workflow#351)
 - `repo-meta.json`: a description or topic cleared on GitHub (or a description
   cleared on GitLab or Forgejo) is now removed on refresh, instead of matching
   keyword lookups forever (#321).
