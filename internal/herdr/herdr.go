@@ -63,6 +63,9 @@ type Client struct {
 	// Workspace pins every created tab to nav's own workspace, so a tab never
 	// lands in whichever workspace another Herdr client happens to focus.
 	Workspace string
+	// ownPane is the pane bridge itself runs in, "" outside Herdr. No agent can
+	// start there while bridge is that pane's foreground command.
+	ownPane string
 	// retryDelay is the base backoff between `agent start` attempts while a
 	// freshly created pane is still running shell init. Zero means the default
 	// (see defaultRetryDelay); tests set it small.
@@ -73,7 +76,8 @@ type Client struct {
 }
 
 // New returns a Client driving the herdr binary named by $HERDR_BIN_PATH,
-// falling back to "herdr" on $PATH, pinned to $HERDR_WORKSPACE_ID.
+// falling back to "herdr" on $PATH, pinned to $HERDR_WORKSPACE_ID. Herdr sets
+// $HERDR_PANE_ID in every pane it manages.
 func New() *Client {
 	bin := os.Getenv("HERDR_BIN_PATH")
 	if bin == "" {
@@ -81,8 +85,13 @@ func New() *Client {
 	}
 	return &Client{
 		Workspace: os.Getenv("HERDR_WORKSPACE_ID"),
+		ownPane:   os.Getenv("HERDR_PANE_ID"),
 		Run: func(ctx context.Context, args ...string) ([]byte, error) {
-			out, err := exec.CommandContext(ctx, bin, args...).Output()
+			cmd := exec.CommandContext(ctx, bin, args...)
+			// Without this, a child still holding the output pipe keeps Output
+			// waiting after ctx has ended and herdr itself was killed.
+			cmd.WaitDelay = time.Second
+			out, err := cmd.Output()
 			if err == nil {
 				return out, nil
 			}
@@ -109,7 +118,9 @@ type envelope struct {
 	} `json:"error"`
 }
 
-// agentInfo is one entry of `herdr agent list`. Agent is empty for a pane with
+// agentInfo is one entry of `herdr agent list` or `herdr pane list`, which share
+// these fields. Only `pane list` reliably reports agent-less panes: herdr 0.9.5
+// leaves them out of `agent list`. Agent is empty for a pane with
 // no agent, which is how a real agent is told apart from an idle shell — a
 // bare pane also reports AgentStatus "unknown".
 type agentInfo struct {
@@ -182,6 +193,22 @@ func (c *Client) agentList(ctx context.Context) ([]agentInfo, error) {
 		return nil, err
 	}
 	return res.Agents, nil
+}
+
+// paneList enumerates every pane in the client's workspace, with or without an
+// agent.
+func (c *Client) paneList(ctx context.Context) ([]agentInfo, error) {
+	var res struct {
+		Panes []agentInfo `json:"panes"`
+	}
+	args := []string{"pane", "list"}
+	if c.Workspace != "" {
+		args = append(args, "--workspace", c.Workspace)
+	}
+	if err := c.call(ctx, &res, args...); err != nil {
+		return nil, err
+	}
+	return res.Panes, nil
 }
 
 // tabList enumerates the tabs in the client's workspace.

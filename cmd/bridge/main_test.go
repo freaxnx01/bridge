@@ -25,6 +25,13 @@ func TestMain(m *testing.M) {
 	// fake fixtures in writeFakeRepos aren't real git repos. Tests that
 	// exercise sync explicitly override BRIDGE_NO_SYNC in cmd.Env.
 	os.Setenv("BRIDGE_NO_SYNC", "1")
+	// Isolate the suite from a Herdr host. Subprocess tests inherit os.Environ(),
+	// so a run inside a Herdr pane would otherwise send every `exec:tmux`
+	// preflight test down the Herdr branch (#274) and fail assertions that have
+	// nothing to do with Herdr. Tests that want it set it in cmd.Env explicitly.
+	for _, k := range []string{"HERDR_ENV", "BRIDGE_LAUNCHER", "HERDR_WORKSPACE_ID", "HERDR_PANE_ID", "HERDR_BIN_PATH"} {
+		os.Unsetenv(k)
+	}
 
 	// Sandbox the Claude config dir so preflight-open subprocesses that install
 	// the relabel SessionStart[clear] hook (#85) never write into the

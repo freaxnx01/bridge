@@ -25,6 +25,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Under Herdr (`HERDR_ENV=1` or `BRIDGE_LAUNCHER=herdr`), `bridge <repo>`,
+  `bridge open <repo>` and the picker launch into a Herdr tab instead of a tmux
+  session. They reuse a tab `bridge nav` already opened for that repo (one slot,
+  one tab, no duplicate), leave the calling shell in place rather than replacing
+  it with the session, and report a Herdr failure as an error instead of quietly
+  falling back to tmux. The launch runs in the calling shell and can take a few
+  seconds, so it announces itself on stderr first. With neither variable set,
+  nothing changes. (#274)
+
 - CI rejects imports that cross bridge's internal package boundaries
   (`depguard`, #552).
 - `bridge nav`: forget a Recent entry (`x` or Delete) or clear the whole Recent
@@ -248,6 +257,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Under Herdr, launching a repo whose tab outlived its agent — the agent
+  exited, the tab stayed open — now starts the requested agent instead of
+  focusing an empty shell and reporting success. The agent starts in that tab;
+  if the tab's only shell is the one bridge was called from, or has moved to
+  another directory, it gets a new tab. A tab whose pane is busy is focused and
+  reported as an error at once. Affects `bridge nav` and the `bridge <repo>`
+  shell path alike; launching `code`, which is no Herdr agent, still only
+  focuses the tab. (#274)
 - `bridge mcp serve`: a confirmed write refused by a policy gate now leaves an
   audit entry (`"outcome":"refused"`) instead of no trace at all — `put_file`
   turned down by the path allowlist or the always-denied `.github/**`, and

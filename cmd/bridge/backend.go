@@ -8,7 +8,7 @@ import (
 	"github.com/freaxnx01/bridge/internal/launcher"
 )
 
-// selectBackend resolves the session backend nav launches into.
+// herdrSelected reports whether Herdr should host launches.
 //
 // Precedence, highest first: an explicit BRIDGE_LAUNCHER value, then
 // HERDR_ENV=1 autodetection (Herdr sets it in every managed pane), then the
@@ -18,20 +18,30 @@ import (
 // route the user's explicit choice to autodetection with no diagnostic at all.
 //
 // There is deliberately no fallback from Herdr to tmux: inside Herdr, spawning
-// tmux is the very thing this backend exists to avoid, so a Herdr failure
-// surfaces as an error in nav rather than as a silent tmux session.
-func selectBackend(getenv func(string) string, warn io.Writer) launcher.Backend {
+// tmux is the very thing the Herdr backend exists to avoid, so a Herdr failure
+// surfaces as an error rather than as a silent tmux session.
+//
+// It lives apart from selectBackend because the shell path (#274) needs the
+// decision without the backend value: it checks this before the $TMUX-aware
+// tmux code in preflight, which has no launcher.Backend equivalent.
+func herdrSelected(getenv func(string) string, warn io.Writer) bool {
 	switch v := getenv("BRIDGE_LAUNCHER"); v {
 	case "":
 		// Nothing chosen: fall through to autodetection.
 	case "tmux":
-		return launcher.NewBackend()
+		return false
 	case "herdr":
-		return herdr.New()
+		return true
 	default:
 		fmt.Fprintf(warn, "bridge: ignoring BRIDGE_LAUNCHER=%q (expected \"tmux\" or \"herdr\")\n", v)
 	}
-	if getenv("HERDR_ENV") == "1" {
+	return getenv("HERDR_ENV") == "1"
+}
+
+// selectBackend resolves the session backend nav launches into, per the
+// precedence herdrSelected documents.
+func selectBackend(getenv func(string) string, warn io.Writer) launcher.Backend {
+	if herdrSelected(getenv, warn) {
 		return herdr.New()
 	}
 	return launcher.NewBackend()

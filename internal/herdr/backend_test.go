@@ -231,7 +231,12 @@ func agentListJSON(cwds []string) []byte {
 func (s *scriptedRunner) argvFor(group, sub string) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, a := range s.calls {
+	return argvFor(s.calls, group, sub)
+}
+
+// argvFor returns the first recorded invocation of "<group> <sub>", or nil.
+func argvFor(calls [][]string, group, sub string) []string {
+	for _, a := range calls {
 		if len(a) >= 2 && a[0] == group && a[1] == sub {
 			return a
 		}
@@ -770,6 +775,197 @@ func TestLaunch_NonAgentSpecRelaunched_FocusesTheLabelledTabInsteadOfCreating(t 
 	}
 }
 
+// barePane is the `pane list` entry of an agent-less pane in the stale tab
+// w3:t7, in the shape herdr 0.9.5 reports.
+func barePane(id, cwd string) string {
+	return fmt.Sprintf(`{"agent_status":"unknown","cwd":%q,"pane_id":%q,"tab_id":"w3:t7","workspace_id":"w3"}`, cwd, id)
+}
+
+// staleTabRunner answers the lookups for a slot whose agent has exited while
+// its tab stayed open: `tab list` still carries the slot label, and the tab's
+// pane shows up in `pane list` only — `agent list` leaves bare panes out.
+// panes overrides the tab's default single free pane, w3:p7.
+func staleTabRunner(calls *[][]string, panes ...string) Runner {
+	if len(panes) == 0 {
+		panes = []string{barePane("w3:p7", "/repos/bridge")}
+	}
+	return func(_ context.Context, args ...string) ([]byte, error) {
+		*calls = append(*calls, args)
+		switch args[0] + " " + args[1] {
+		case "agent list":
+			return []byte(`{"id":"x","result":{"agents":[],"type":"agent_list"}}`), nil
+		case "pane list":
+			return []byte(`{"id":"x","result":{"panes":[` + strings.Join(panes, ",") + `],"type":"pane_list"}}`), nil
+		case "tab list":
+			return []byte(`{"id":"x","result":{"tabs":[{"tab_id":"w3:t7","label":"bridge","workspace_id":"w3"}],"type":"tab_list"}}`), nil
+		case "tab create":
+			return []byte(`{"id":"x","result":{"root_pane":{"pane_id":"w3:p9","tab_id":"w3:t9"},"tab":{"tab_id":"w3:t9","label":"bridge"}}}`), nil
+		}
+		return []byte(`{"id":"x","result":{"type":"ok"}}`), nil
+	}
+}
+
+// A slot whose agent exited but whose tab is still open is not a live session —
+// `agent list` reports a bare pane, which Live() skips — yet the tab-label
+// fallback still resolves it. Focusing that tab and reporting success would
+// land the user in an empty shell having asked for an agent (`bridge <repo>
+// --agent claude` says so outright), so the launch starts the agent in the
+// tab's own pane rather than treating the tab as the session.
+func TestLaunch_TabOutlivedItsAgent_StartsTheAgentInThatTabsPane(t *testing.T) {
+	var calls [][]string
+	c := &Client{Run: staleTabRunner(&calls), Workspace: "w3", retryDelay: time.Millisecond}
+	plan, err := c.Launch("bridge", "/repos/bridge", agents.AgentSpec{Name: "claude", Bin: "claude"})
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if err := plan.Run()(context.Background()); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	start := argvFor(calls, "agent", "start")
+	if start == nil {
+		t.Fatal("the agent was never started — the stale tab was only focused")
+	}
+	if got := strings.Join(start, " "); !strings.Contains(got, "--pane w3:p7") {
+		t.Errorf("agent start = %q, want it targeting the stale tab's pane w3:p7", got)
+	}
+	if argvFor(calls, "tab", "create") != nil {
+		t.Error("a second tab was created for a slot that already has one")
+	}
+	if got := strings.Join(calls[len(calls)-1], " "); got != "tab focus w3:t7" {
+		t.Errorf("last call = %q, want the revived tab to be focused", got)
+	}
+}
+
+// Which pane of a stale tab, if any, can take the agent. bridge's own pane never
+// can: bridge is its foreground command, so Herdr reports it busy for as long as
+// the launch waits. Nor can a shell that has moved elsewhere, because `agent
+// start` takes no cwd and would run the agent in the wrong directory.
+func TestLaunch_TabOutlivedItsAgent_PicksAPaneThatCanHostTheAgent(t *testing.T) {
+	const own = "w3:p7"
+	tests := []struct {
+		name       string
+		panes      []string
+		wantPane   string
+		wantCreate bool
+	}{
+		{"only pane is bridge's own", []string{barePane(own, "/repos/bridge")}, "w3:p9", true},
+		{"free sibling of bridge's own pane", []string{barePane(own, "/repos/bridge"), barePane("w3:p8", "/repos/bridge")}, "w3:p8", false},
+		{"only pane is in another directory", []string{barePane("w3:p8", "/repos/other")}, "w3:p9", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls [][]string
+			c := &Client{Run: staleTabRunner(&calls, tt.panes...), Workspace: "w3", ownPane: own, retryDelay: time.Millisecond}
+			plan, err := c.Launch("bridge", "/repos/bridge", agents.AgentSpec{Name: "claude", Bin: "claude"})
+			if err != nil {
+				t.Fatalf("Launch: %v", err)
+			}
+			if err := plan.Run()(context.Background()); err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			if start := argvFor(calls, "agent", "start"); !containsPair(start, "--pane", tt.wantPane) {
+				t.Errorf("agent start argv = %v, want --pane %s", start, tt.wantPane)
+			}
+			if created := argvFor(calls, "tab", "create") != nil; created != tt.wantCreate {
+				t.Errorf("tab created = %v, want %v", created, tt.wantCreate)
+			}
+		})
+	}
+}
+
+// A busy pane in an existing tab is not a new shell about to settle: it may run
+// an editor for hours, so the start-up backoff must not be spent on it. Nor may
+// a second tab be opened, because another bridge process could be starting the
+// slot's agent in that very pane.
+func TestLaunch_StaleTabsPaneIsBusy_FocusesItAndReportsAtOnce(t *testing.T) {
+	var calls [][]string
+	stale := staleTabRunner(&calls)
+	run := func(ctx context.Context, args ...string) ([]byte, error) {
+		body, err := stale(ctx, args...)
+		if args[0] == "agent" && args[1] == "start" {
+			return []byte(`{"id":"cli:agent:start","error":{"code":"agent_pane_busy","message":"agent target pane w3:p7 is not an available shell"}}`), &ExitError{Code: 1}
+		}
+		return body, err
+	}
+	c := &Client{Run: run, Workspace: "w3", retryDelay: time.Millisecond}
+	plan, err := c.Launch("bridge", "/repos/bridge", agents.AgentSpec{Name: "claude", Bin: "claude"})
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	runErr := plan.Run()(context.Background())
+	if !errors.Is(runErr, ErrPaneBusy) || !strings.Contains(runErr.Error(), "claude was not started") {
+		t.Errorf("err = %v, want ErrPaneBusy saying claude was not started", runErr)
+	}
+	starts := 0
+	for _, a := range calls {
+		if a[0] == "agent" && a[1] == "start" {
+			starts++
+		}
+	}
+	if starts != 1 {
+		t.Errorf("agent start attempts = %d, want 1", starts)
+	}
+	if argvFor(calls, "tab", "create") != nil {
+		t.Error("a busy pane must not lead to a duplicate tab")
+	}
+	if got := strings.Join(calls[len(calls)-1], " "); got != "tab focus w3:t7" {
+		t.Errorf("last call = %q, want the busy tab to be focused", got)
+	}
+}
+
+// The slot's own agent can run under a cwd that maps to another slot id (a
+// worktree outside .worktrees/), so only the tab label finds it. It is alive:
+// focus it, and start nothing beside it.
+func TestLaunch_LabelledTabHostsAnAgent_FocusesThatAgent(t *testing.T) {
+	var calls [][]string
+	run := staleTabRunner(&calls, barePane("w3:p7", "/repos/bridge"),
+		`{"agent":"claude","agent_status":"idle","cwd":"/elsewhere/wt","pane_id":"w3:p8","tab_id":"w3:t7","workspace_id":"w3"}`)
+	c := &Client{Run: run, Workspace: "w3", retryDelay: time.Millisecond}
+	plan, err := c.Launch("bridge", "/repos/bridge", agents.AgentSpec{Name: "claude", Bin: "claude"})
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if err := plan.Run()(context.Background()); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if argvFor(calls, "agent", "start") != nil || argvFor(calls, "tab", "create") != nil {
+		t.Errorf("a second agent was launched beside a live one: %v", calls)
+	}
+	if got := strings.Join(calls[len(calls)-1], " "); got != "agent focus w3:p8" {
+		t.Errorf("last call = %q, want %q", got, "agent focus w3:p8")
+	}
+}
+
+func TestNew_InsideAHerdrPane_KnowsItsOwnPane(t *testing.T) {
+	t.Setenv("HERDR_PANE_ID", "w3:p7")
+	if got := New().ownPane; got != "w3:p7" {
+		t.Errorf("ownPane = %q, want w3:p7", got)
+	}
+}
+
+// The revival above is for Herdr agent kinds only. `code` runs via `pane run`,
+// so Herdr never registers an agent for it and its tab always looks stale —
+// starting an agent there would turn every repeat launch of the editor into a
+// claude session.
+func TestLaunch_TabOutlivedItsAgent_NonAgentSpecIsOnlyFocused(t *testing.T) {
+	var calls [][]string
+	c := &Client{Run: staleTabRunner(&calls), Workspace: "w3", retryDelay: time.Millisecond}
+	plan, err := c.Launch("bridge", "/repos/bridge", agents.AgentSpec{Name: "code", Bin: "code", Args: []string{"."}})
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if err := plan.Run()(context.Background()); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if argvFor(calls, "agent", "start") != nil {
+		t.Error("code is not a Herdr agent kind — it must not go through agent start")
+	}
+	if got := strings.Join(calls[len(calls)-1], " "); got != "tab focus w3:t7" {
+		t.Errorf("last call = %q, want %q", got, "tab focus w3:t7")
+	}
+}
+
 // The tab-label fallback exists for a spec that is not a Herdr agent kind (the
 // `code` editor runs via `pane run`, so Herdr registers no agent for it). There
 // is no pane to focus through the agent surface, so that case must keep using
@@ -844,4 +1040,77 @@ func TestStartBackoff_DefaultBudgetCoversSlowShellInit(t *testing.T) {
 	if total > 20*time.Second {
 		t.Errorf("total wait before giving up = %v, want at most 20s", total)
 	}
+}
+
+// A labelled tab for which `pane list` reports no pane tells bridge nothing
+// about what runs there. Focusing it is all that is safe, but it is not success:
+// an agent was asked for and none is known to run.
+func TestLaunch_LabelledTabWithoutReportedPanes_FocusesItAndReportsNoAgent(t *testing.T) {
+	for name, body := range map[string]string{
+		"panes renamed":  `{"id":"x","result":{"items":[]}}`,
+		"null result":    `{"id":"x","result":null}`,
+		"tab_id missing": `{"id":"x","result":{"panes":[{"pane_id":"w3:p7","cwd":"/repos/bridge"}]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var calls [][]string
+			stale := staleTabRunner(&calls)
+			run := func(ctx context.Context, args ...string) ([]byte, error) {
+				out, err := stale(ctx, args...)
+				if args[0] == "pane" && args[1] == "list" {
+					return []byte(body), nil
+				}
+				return out, err
+			}
+			plan, err := (&Client{Run: run, Workspace: "w3"}).Launch("bridge", "/repos/bridge", agents.AgentSpec{Name: "claude", Bin: "claude"})
+			if err != nil {
+				t.Fatalf("Launch: %v", err)
+			}
+			if err := plan.Run()(context.Background()); err == nil || !strings.Contains(err.Error(), "claude was not started") {
+				t.Errorf("err = %v, want it to say claude was not started", err)
+			}
+			if got := strings.Join(calls[len(calls)-1], " "); got != "tab focus w3:t7" {
+				t.Errorf("last call = %q, want the tab to be focused", got)
+			}
+			if argvFor(calls, "tab", "create") != nil {
+				t.Error("an unreadable pane list must not lead to a duplicate tab")
+			}
+		})
+	}
+}
+
+// HostsAgent must agree with Launch about which slots already have an agent,
+// including one that only the tab label finds.
+func TestHostsAgent(t *testing.T) {
+	const foreign = `{"agent":"claude","agent_status":"idle","cwd":"/elsewhere/wt","pane_id":"w3:p8","tab_id":"w3:t7","workspace_id":"w3"}`
+	const noTab = `{"pane_id":"w3:p7","cwd":"/repos/bridge"}`
+	tests := []struct {
+		name, slot, pane string
+		want             bool
+	}{
+		{"agent found by tab label only", "bridge", foreign, true},
+		{"bare shell in the labelled tab", "bridge", barePane("w3:p7", "/repos/bridge"), false},
+		{"labelled tab without reported panes: assume an agent", "bridge", noTab, true},
+		{"no tab for the slot", "other", foreign, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls [][]string
+			got, err := (&Client{Run: staleTabRunner(&calls, tt.pane), Workspace: "w3"}).HostsAgent(context.Background(), tt.slot)
+			if err != nil || got != tt.want {
+				t.Errorf("HostsAgent = %v, %v; want %v", got, err, tt.want)
+			}
+		})
+	}
+	t.Run("agent found by directory", func(t *testing.T) {
+		run, _ := fixtureRunner(t, "agent_list.json")
+		if got, err := (&Client{Run: run, Workspace: "w3"}).HostsAgent(context.Background(), "bridge"); err != nil || !got {
+			t.Errorf("HostsAgent = %v, %v; want true", got, err)
+		}
+	})
+	t.Run("lookup fails", func(t *testing.T) {
+		run := func(context.Context, ...string) ([]byte, error) { return nil, errors.New("down") }
+		if _, err := (&Client{Run: run}).HostsAgent(context.Background(), "bridge"); err == nil {
+			t.Error("want the lookup error")
+		}
+	})
 }
