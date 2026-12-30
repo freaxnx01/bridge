@@ -258,9 +258,9 @@ fetch before branching, push on commit, isolate concurrent work with
 ### Bumping the Go version
 
 CI installs exactly the patch named on the `go` line of `go.mod`, so nothing
-upgrades by itself. Bump it when the daily scheduled `govulncheck` run on `main`
-goes red — it opens an issue titled `ci: scheduled govulncheck on main failed` —
-or when you simply want a newer Go patch.
+upgrades by itself. Bump it when the `govulncheck` job goes red on a reachable
+stdlib advisory — it runs on every PR and on every push to `main` — or when you
+simply want a newer Go patch.
 
 1. Edit only the `go` line (there is no `toolchain` line to keep in sync):
 
@@ -275,17 +275,28 @@ or when you simply want a newer Go patch.
    go version            # → go1.26.N ...
    ```
 
-3. Verify locally — the same three gates CI runs:
+3. Verify locally — the CI gates a Go bump can break (the shellcheck/bats job
+   in `tests` does not read `go.mod`, so it is unaffected):
 
    ```bash
-   go build ./... && go test ./... && govulncheck ./...
+   go build ./... && go test ./... && go test -tags=e2e ./e2e/... \
+     && govulncheck ./...
+   GOOS=windows GOARCH=amd64 go build -o /tmp/bridge.exe ./cmd/bridge
+   golangci-lint run
    ```
 
+   `golangci-lint` is the one that reliably trips: a binary built with an older
+   Go refuses a newer `go.mod` ("Go language version … is lower than the
+   targeted Go version"). CI dodges this with `install-mode: goinstall`, which
+   rebuilds it against the `go.mod` toolchain; locally do the same after
+   installing the new Go —
+   `go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.1.6`
+   (match the version pinned in `.github/workflows/go.yml`).
+
 4. Open a PR titled `fix(deps): bump Go to 1.26.N for <GO-ID>` (precedent:
-   #377, #444). It is a `fix` because the shipped binary changes. No other file
-   names the version — CI reads `go.mod`.
-5. Once the PR has merged and `main` is green, close the scheduled-failure
-   issue.
+   #377, #444). It is a `fix` because the shipped binary changes. No build or CI
+   input names the version: every workflow uses `go-version-file: go.mod` and
+   the `justfile` parses the `go` line, so `go.mod` is the only edit.
 
 ---
 
