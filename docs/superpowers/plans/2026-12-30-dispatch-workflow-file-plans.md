@@ -630,7 +630,9 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -745,21 +747,57 @@ func TestRunDispatch_WorkflowPlanRetry_NoLabelSwap(t *testing.T) {
 	}
 }
 
-func TestNewPreviewTick_WorkflowPlan_SkippedLikeTheTick(t *testing.T) {
-	weeklyEnv(t, "0.80", 20)
-	writeDispatchEnv(t, "GH_TOKEN=\"tok-alice\"\n")
-	srv := httptest.NewServer(http.NotFoundHandler()) // no agent.yml
-	t.Cleanup(srv.Close)
-	t.Setenv("BRIDGE_GITHUB_API", srv.URL)
-	repo := eligibleRepo("alice", "a", 1)
-	repo.Issues[0].Body = workflowPlanBody
+// Denied is the zero value, so only the opted-in cases below prove that the
+// state reaches Evaluate at all.
+func TestRunDispatch_WorkflowPlanRetry_OptedIn_Redispatches(t *testing.T) {
+	srv, log := newRetryGithub(t, retryFixture{
+		issues:    "[" + workflowIssueJSON(t, "ai-implement", "ai:failed") + "]",
+		agentYAML: optedInYAML, agentYAMLStatus: http.StatusOK,
+	})
+	retryTickEnv(t, srv)
 
-	tick, err := newPreviewTick(fetchWeeklyQuota, passthroughLookup)(context.Background(), []dispatch.RepoInput{repo})
+	out, err := runRetryTick(t)
 	if err != nil {
-		t.Fatalf("newPreviewTick: %v", err)
+		t.Fatalf("runDispatch: %v", err)
 	}
-	if len(tick.Decisions) != 1 || tick.Decisions[0].Dispatch || tick.Decisions[0].Reason != dispatch.ReasonWorkflowPlan {
-		t.Errorf("decisions = %+v", tick.Decisions)
+	if strings.Contains(out, "SKIP retry") || !strings.Contains(out, "retry: rate_limit, retries exhausted") {
+		t.Errorf("output:\n%s", out)
+	}
+	if calls, _ := log.snapshot(); len(calls) == 0 {
+		t.Error("an opted-in retry must swap its labels")
+	}
+}
+
+func TestNewPreviewTick_WorkflowPlan_AgreesWithTheTick(t *testing.T) {
+	for _, optedIn := range []bool{false, true} {
+		t.Run(fmt.Sprintf("optedIn=%v", optedIn), func(t *testing.T) {
+			weeklyEnv(t, "0.80", 20)
+			writeDispatchEnv(t, "GH_TOKEN=\"tok-alice\"\n")
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !optedIn || r.URL.Path != "/repos/alice/a/contents/.github/workflows/agent.yml" {
+					http.NotFound(w, r)
+					return
+				}
+				json.NewEncoder(w).Encode(map[string]string{
+					"content": base64.StdEncoding.EncodeToString([]byte(optedInYAML))})
+			}))
+			t.Cleanup(srv.Close)
+			t.Setenv("BRIDGE_GITHUB_API", srv.URL)
+			repo := eligibleRepo("alice", "a", 1)
+			repo.Issues[0].Body = workflowPlanBody
+
+			tick, err := newPreviewTick(fetchWeeklyQuota, passthroughLookup)(context.Background(), []dispatch.RepoInput{repo})
+			if err != nil {
+				t.Fatalf("newPreviewTick: %v", err)
+			}
+			want := dispatch.ReasonWorkflowPlan
+			if optedIn {
+				want = ""
+			}
+			if len(tick.Decisions) != 1 || tick.Decisions[0].Dispatch != optedIn || tick.Decisions[0].Reason != want {
+				t.Errorf("decisions = %+v", tick.Decisions)
+			}
+		})
 	}
 }
 ```
@@ -767,7 +805,7 @@ func TestNewPreviewTick_WorkflowPlan_SkippedLikeTheTick(t *testing.T) {
 - [ ] **Step 3: Run them and see them fail**
 
 Run: `go test ./cmd/bridge -run 'WorkflowPlan'`
-Expected: FAIL. The unwired tick already treats every repo as denied, so "unreadable" reports the wrong reason and "opted in" does not dispatch. The other cases already pass through Task 2's fail-closed default.
+Expected: FAIL. The unwired tick already treats every repo as denied, so "unreadable" reports the wrong reason, and the opted-in fresh, retry and preview cases do not dispatch. The other cases already pass through Task 2's fail-closed default.
 
 - [ ] **Step 4: Wire it**
 
