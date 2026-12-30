@@ -248,6 +248,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `bridge mcp serve`: a confirmed write refused by a policy gate now leaves an
+  audit entry (`"outcome":"refused"`) instead of no trace at all — `put_file`
+  turned down by the path allowlist or the always-denied `.github/**`, and
+  `update_repo` archiving without `--allow-destructive`. Drafts
+  (`confirm: false`) stay unlogged, denied ones included. (#229)
 - **ci:** `agent.yml` accepts the pipeline's retry dispatch (`workflow_dispatch` with `issue-number` and `attempt`), so a failed run is retried instead of dying on HTTP 422 (freaxnx01/agent-workflow#351)
 - `repo-meta.json`: a description or topic cleared on GitHub (or a description
   cleared on GitLab or Forgejo) is now removed on refresh, instead of matching

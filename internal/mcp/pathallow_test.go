@@ -27,6 +27,10 @@ func TestPathAllowlist_Allows(t *testing.T) {
 		{"query-metachar-denied", PathAllowlist{"*.md"}, "justfile?x.md", false},
 		{"query-metachar-on-dotfile-denied", PathAllowlist{"*.md"}, ".envrc?x.md", false},
 		{"fragment-metachar-denied", PathAllowlist{"docs/**/*.md"}, "docs/a.md#x", false},
+		// A trailing slash survives neither the Clean-equality check nor any
+		// forge's file API — rejecting it is deliberate, not incidental.
+		{"trailing-slash-dir-rejected-by-clean-equality", PathAllowlist{"docs/**"}, "docs/", false},
+		{"trailing-slash-nested-dir-rejected-by-clean-equality", PathAllowlist{"docs/**"}, "docs/ai-notes/", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
