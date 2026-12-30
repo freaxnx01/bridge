@@ -28,7 +28,7 @@ plans, reading the committed plan file, a config switch for the check.
 1. **A pure pass beside the attempt cap (chosen).** `Evaluate` drops held candidates before
    `ApplyCaps` and reports them the way attempt-cap skips are reported.
 2. A rule in `dispatch.Eligible`. Rejected: `CollectCandidates` discards ineligible issues
-   silently (`internal/dispatch/tick.go:47`), so nothing would reach the journal or
+   silently (`internal/dispatch/tick.go:42`), so nothing would reach the journal or
    `--dry-run`, and the board would drop the card (`internal/cockpit/board.go:276`).
 3. A check just before the label write. Rejected: the caps have already been spent there,
    and neither `--dry-run` nor the preview would show it.
@@ -73,7 +73,7 @@ one preview test.
 ## Assumptions
 
 - **A1** [high] The check is a separate pass, not an `Eligible` rule.
-  Rejected: extending `Eligible`. `internal/dispatch/tick.go:47` drops its reasons silently,
+  Rejected: extending `Eligible`. `internal/dispatch/tick.go:42` drops its reasons silently,
   while `internal/dispatch/evaluate.go` reports attempt-cap skips through `lanedSkips`.
 - **A2** [med] Retry candidates are held too, although the issue only names dispatching.
   Rejected: fresh candidates only. `Redispatch` re-adds `ai-implement`
