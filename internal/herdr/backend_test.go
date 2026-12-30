@@ -1095,7 +1095,7 @@ func TestHostsAgent(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var calls [][]string
-			got, err := (&Client{Run: staleTabRunner(&calls, tt.pane), Workspace: "w3"}).HostsAgent(tt.slot)
+			got, err := (&Client{Run: staleTabRunner(&calls, tt.pane), Workspace: "w3"}).HostsAgent(context.Background(), tt.slot)
 			if err != nil || got != tt.want {
 				t.Errorf("HostsAgent = %v, %v; want %v", got, err, tt.want)
 			}
@@ -1103,13 +1103,13 @@ func TestHostsAgent(t *testing.T) {
 	}
 	t.Run("agent found by directory", func(t *testing.T) {
 		run, _ := fixtureRunner(t, "agent_list.json")
-		if got, err := (&Client{Run: run, Workspace: "w3"}).HostsAgent("bridge"); err != nil || !got {
+		if got, err := (&Client{Run: run, Workspace: "w3"}).HostsAgent(context.Background(), "bridge"); err != nil || !got {
 			t.Errorf("HostsAgent = %v, %v; want true", got, err)
 		}
 	})
 	t.Run("lookup fails", func(t *testing.T) {
 		run := func(context.Context, ...string) ([]byte, error) { return nil, errors.New("down") }
-		if _, err := (&Client{Run: run}).HostsAgent("bridge"); err == nil {
+		if _, err := (&Client{Run: run}).HostsAgent(context.Background(), "bridge"); err == nil {
 			t.Error("want the lookup error")
 		}
 	})

@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/freaxnx01/bridge/internal/agents"
 	"github.com/freaxnx01/bridge/internal/core"
@@ -20,6 +23,8 @@ type fakeBackend struct {
 	live      []core.Session
 	liveErr   error
 	launched  []string // slots passed to Launch
+	stalled   bool     // HostsAgent blocks until its context ends
+	onLookup  func()   // called when HostsAgent starts
 	liveCalls int      // number of live lookups, by Live or HostsAgent
 }
 
@@ -32,7 +37,14 @@ func (f *fakeBackend) Live() ([]core.Session, error) {
 	f.liveCalls++
 	return f.live, f.liveErr
 }
-func (f *fakeBackend) HostsAgent(slot string) (bool, error) {
+func (f *fakeBackend) HostsAgent(ctx context.Context, slot string) (bool, error) {
+	if f.onLookup != nil {
+		f.onLookup()
+	}
+	if f.stalled {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
 	sessions, err := f.Live()
 	for _, s := range sessions {
 		if s.SlotID == slot {
@@ -141,10 +153,11 @@ func TestHerdrPickerLaunch_DefaultAgent_LaunchesRepoSlotAndEmitsCancel(t *testin
 // The launch runs in this process and blocks the user's shell, so it must say
 // so before it starts — and on the notice writer, not on stdout, which the
 // shim eval()s as a directive.
-func TestRunHerdrLaunch_BlockingLaunch_AnnouncesItselfOnTheNoticeWriter(t *testing.T) {
+func TestHerdrPickerLaunch_BlockingLaunch_AnnouncesItselfOnTheNoticeWriter(t *testing.T) {
 	b := &fakeBackend{plan: launcher.RunPlan(func(context.Context) error { return nil })}
 	var out, notice strings.Builder
-	if err := runHerdrLaunch(&out, &notice, b, "bridge", "/r/bridge", testSpec); err != nil {
+	t.Setenv("BRIDGE_DEFAULT_AGENT", "claude")
+	if err := herdrPickerLaunch(&out, &notice, b, core.Repo{Name: "bridge", Path: "/r/bridge"}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(notice.String(), "bridge") || !strings.Contains(notice.String(), "claude") {
@@ -173,7 +186,7 @@ func TestSkipPreLaunchSync(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("BRIDGE_NO_SYNC", tt.env)
 			b := &fakeBackend{live: tt.live}
-			if got := skipPreLaunchSync(b, "bridge", tt.noSync); got != tt.want {
+			if got := skipPreLaunchSync(context.Background(), io.Discard, b, "bridge", tt.noSync); got != tt.want {
 				t.Errorf("skipPreLaunchSync = %v, want %v", got, tt.want)
 			}
 			if b.liveCalls != tt.wantCalls {
@@ -196,7 +209,7 @@ func TestBackendSlotLive(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := backendSlotLive(tt.b, "bridge"); got != tt.want {
+			if got := backendSlotLive(context.Background(), io.Discard, tt.b, "bridge"); got != tt.want {
 				t.Errorf("backendSlotLive = %v, want %v", got, tt.want)
 			}
 		})
@@ -219,7 +232,64 @@ func TestSkipPreLaunchSync_AgentKnownOnlyByTabLabel_SkipsThePull(t *testing.T) {
 			return []byte(`{"result":{"tabs":[{"tab_id":"w1:t1","label":"bridge-wt-foo"}]}}`), nil
 		}
 	}}
-	if !skipPreLaunchSync(client, "bridge-wt-foo", false) {
+	if !skipPreLaunchSync(context.Background(), io.Discard, client, "bridge-wt-foo", false) {
 		t.Error("the pull would run under the live agent that Launch is about to focus")
+	}
+}
+
+// herdrTails are the two Herdr launch tails. Both ask the backend for a live
+// agent before the pre-launch pull, so a stalled Herdr must not hang either.
+var herdrTails = []struct {
+	name string
+	run  func(t *testing.T, out, notice io.Writer, b slotBackend) error
+}{
+	{"open", func(t *testing.T, out, notice io.Writer, b slotBackend) error {
+		return herdrOpen(out, notice, b, launchTarget{Repo: core.Repo{Name: "bridge"}, Slot: "bridge", WorkDir: t.TempDir(), Spec: testSpec, AgentName: "claude"}, false)
+	}},
+	{"picker", func(t *testing.T, out, notice io.Writer, b slotBackend) error {
+		return herdrPickerLaunch(out, notice, b, core.Repo{Name: "bridge", Path: t.TempDir()})
+	}},
+}
+
+// stallEnv sets up a run in which the live lookup really happens, with limit as
+// its bound.
+func stallEnv(t *testing.T, limit time.Duration) {
+	t.Helper()
+	t.Setenv("BRIDGE_NO_SYNC", "")
+	t.Setenv("BRIDGE_DEFAULT_AGENT", "claude")
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	old := herdrLookupTimeout
+	herdrLookupTimeout = limit
+	t.Cleanup(func() { herdrLookupTimeout = old })
+}
+
+func TestHerdrLaunch_LookupStalls_SkipsThePullAndLaunches(t *testing.T) {
+	for _, tt := range herdrTails {
+		t.Run(tt.name, func(t *testing.T) {
+			stallEnv(t, 20*time.Millisecond)
+			var out, notice strings.Builder
+			before := ""
+			b := &fakeBackend{
+				plan:     launcher.RunPlan(func(context.Context) error { return nil }),
+				stalled:  true,
+				onLookup: func() { before = notice.String() },
+			}
+			started := time.Now()
+			if err := tt.run(t, &out, &notice, b); err != nil {
+				t.Fatal(err)
+			}
+			if d := time.Since(started); d > 5*time.Second {
+				t.Errorf("took %v, want the lookup limit to end the wait", d)
+			}
+			if !strings.Contains(before, "bridge") || !strings.Contains(before, "claude") {
+				t.Errorf("notice before the lookup = %q, want it to name slot and agent", before)
+			}
+			if !strings.Contains(notice.String(), "pre-launch pull skipped") {
+				t.Errorf("notice = %q, want it to say the pull was skipped", notice.String())
+			}
+			if out.String() != "cancel\n" || len(b.launched) != 1 {
+				t.Errorf("out = %q, launched = %v; want the launch to go ahead", out.String(), b.launched)
+			}
+		})
 	}
 }

@@ -56,7 +56,7 @@ func launchViaBackend(ctx context.Context, out io.Writer, b launcher.Backend, sl
 // would find an agent already running.
 type slotBackend interface {
 	launcher.Backend
-	HostsAgent(slot string) (bool, error)
+	HostsAgent(ctx context.Context, slot string) (bool, error)
 }
 
 // backendSlotLive reports whether the backend hosts an agent for slot, by the
@@ -64,20 +64,38 @@ type slotBackend interface {
 //
 // A failed lookup counts as live. The only caller gates the pre-launch
 // `git pull` on this (#90), and pulling under an agent that may well be running
-// is worse than skipping a pull that was not needed.
+// is worse than skipping a pull that was not needed. The lookup is capped by
+// herdrLookupTimeout, and a failure is reported on notice.
 //
 // A Herdr tab that outlived its agent is deliberately not live: nothing runs in
 // it, so the pull is safe before the launch that follows starts the agent again.
-func backendSlotLive(b slotBackend, slot string) bool {
-	hosted, err := b.HostsAgent(slot)
-	return err != nil || hosted
+func backendSlotLive(ctx context.Context, notice io.Writer, b slotBackend, slot string) bool {
+	lookup, cancel := context.WithTimeout(ctx, herdrLookupTimeout)
+	defer cancel()
+	hosted, err := b.HostsAgent(lookup, slot)
+	if err == nil {
+		return hosted
+	}
+	if lookup.Err() != nil {
+		// The CLI's own error is only that it was killed.
+		err = fmt.Errorf("no answer from Herdr within %s", herdrLookupTimeout)
+	}
+	if ctx.Err() == nil {
+		fmt.Fprintf(notice, "bridge: pre-launch pull skipped, a live agent cannot be ruled out: %v\n", err)
+	}
+	return true
 }
 
 // skipPreLaunchSync reports whether the pre-launch `git pull` must not run for
 // slot. It asks the backend only when the pull is not already disabled.
-func skipPreLaunchSync(b slotBackend, slot string, noSync bool) bool {
-	return noSync || os.Getenv("BRIDGE_NO_SYNC") != "" || backendSlotLive(b, slot)
+func skipPreLaunchSync(ctx context.Context, notice io.Writer, b slotBackend, slot string, noSync bool) bool {
+	return noSync || os.Getenv("BRIDGE_NO_SYNC") != "" || backendSlotLive(ctx, notice, b, slot)
 }
+
+// herdrLookupTimeout bounds the live lookup ahead of the pre-launch pull. It is
+// a handful of herdr CLI queries that normally answer in milliseconds, so this
+// is ample on a loaded host. A variable so tests need not wait it out.
+var herdrLookupTimeout = 5 * time.Second
 
 // herdrLaunchTimeout bounds a shell-path Herdr launch. Herdr's own busy-pane
 // retry budget is ~15.75s (internal/herdr/backend.go), so this leaves room for
@@ -85,24 +103,27 @@ func skipPreLaunchSync(b slotBackend, slot string, noSync bool) bool {
 // the user's shell indefinitely.
 const herdrLaunchTimeout = 60 * time.Second
 
-// runHerdrLaunch is launchViaBackend with the shell path's context: Ctrl-C
-// cancels it and herdrLaunchTimeout caps it. Unlike the tmux path, which execs
-// and returns at once, this blocks the calling shell until the launch is done.
+// announceHerdrLaunch says that a launch is under way, before anything asks
+// Herdr. Unlike the tmux path, which execs and returns at once, the Herdr path
+// blocks the calling shell until the launch is done.
 //
 // That wait is otherwise invisible: this process's stdout is captured by the
 // shim's command substitution and the herdr child's output is swallowed by the
 // backend, so the one-line notice is all that distinguishes a slow launch from
 // a hung shell. It goes to notice (stderr for the real caller), which the shim
 // does not capture.
+func announceHerdrLaunch(notice io.Writer, slot string, spec agents.AgentSpec) {
+	fmt.Fprintf(notice, "bridge: opening or focusing %s in Herdr with %s (starting an agent can take a few seconds)…\n", slot, spec.Name)
+}
+
+// runHerdrLaunch is launchViaBackend capped by herdrLaunchTimeout. ctx carries
+// the caller's Ctrl-C.
 //
 // An interrupt or a timeout after the tab was created leaves that tab behind
 // with no agent, the same way a failed `agent start` does
 // (internal/herdr/backend.go): a shell in the right directory beats tearing
 // down the user's work area, and the next launch of the slot reuses that tab.
-func runHerdrLaunch(out, notice io.Writer, b launcher.Backend, slot, dir string, spec agents.AgentSpec) error {
-	fmt.Fprintf(notice, "bridge: opening or focusing %s in Herdr with %s (starting an agent can take a few seconds)…\n", slot, spec.Name)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
+func runHerdrLaunch(ctx context.Context, out io.Writer, b launcher.Backend, slot, dir string, spec agents.AgentSpec) error {
 	ctx, cancel := context.WithTimeout(ctx, herdrLaunchTimeout)
 	defer cancel()
 	return launchViaBackend(ctx, out, b, slot, dir, spec)
@@ -115,8 +136,15 @@ func runHerdrLaunch(out, notice io.Writer, b launcher.Backend, slot, dir string,
 // so without this a reattach would `git pull` under the running agent — the
 // thing #90 guards against.
 func herdrOpen(out, notice io.Writer, b slotBackend, t launchTarget, noSync bool) error {
-	finalizeLaunch(&t, skipPreLaunchSync(b, t.Slot, noSync))
-	return runHerdrLaunch(out, notice, b, t.Slot, t.WorkDir, t.Spec)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	announceHerdrLaunch(notice, t.Slot, t.Spec)
+	skipSync := skipPreLaunchSync(ctx, notice, b, t.Slot, noSync)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	finalizeLaunch(&t, skipSync)
+	return runHerdrLaunch(ctx, out, b, t.Slot, t.WorkDir, t.Spec)
 }
 
 // herdrPickerLaunch is the picker tail under Herdr, mirroring the tmux pickers:
@@ -126,13 +154,22 @@ func herdrOpen(out, notice io.Writer, b slotBackend, t launchTarget, noSync bool
 // pickers do for a failed LaunchArgv — under Herdr a failure means the Herdr
 // server is unreachable, which the user needs to hear about.
 func herdrPickerLaunch(out, notice io.Writer, b slotBackend, repo core.Repo) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
 	slot := slotIDFor(repo, "")
-	maybePreLaunchSync(repo.Path, slot, skipPreLaunchSync(b, slot, false))
 	spec, ok := resolveDefaultAgent()
+	if ok {
+		announceHerdrLaunch(notice, slot, spec)
+	}
+	skipSync := skipPreLaunchSync(ctx, notice, b, slot, false)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	maybePreLaunchSync(repo.Path, slot, skipSync)
 	if !ok {
 		return shellbridge.EmitCD(out, repo.Path)
 	}
 	spec = withClaudeName(spec, repo, "")
 	ensureClaudeRelabel(spec, repo, "")
-	return runHerdrLaunch(out, notice, b, slot, repo.Path, spec)
+	return runHerdrLaunch(ctx, out, b, slot, repo.Path, spec)
 }

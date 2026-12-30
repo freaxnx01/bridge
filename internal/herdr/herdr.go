@@ -87,7 +87,11 @@ func New() *Client {
 		Workspace: os.Getenv("HERDR_WORKSPACE_ID"),
 		ownPane:   os.Getenv("HERDR_PANE_ID"),
 		Run: func(ctx context.Context, args ...string) ([]byte, error) {
-			out, err := exec.CommandContext(ctx, bin, args...).Output()
+			cmd := exec.CommandContext(ctx, bin, args...)
+			// Without this, a child still holding the output pipe keeps Output
+			// waiting after ctx has ended and herdr itself was killed.
+			cmd.WaitDelay = time.Second
+			out, err := cmd.Output()
 			if err == nil {
 				return out, nil
 			}

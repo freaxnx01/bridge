@@ -3,12 +3,17 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // fakeHerdr writes an executable stand-in for the herdr CLI and returns its
@@ -294,5 +299,19 @@ esac
 	}
 	if !started {
 		t.Errorf("the agent was not started in the new tab's pane w1:p9: %v", lines)
+	}
+}
+
+func TestHerdrLaunch_InterruptedDuringLookup_StopsWithoutLaunching(t *testing.T) {
+	for _, tt := range herdrTails {
+		t.Run(tt.name, func(t *testing.T) {
+			stallEnv(t, 5*time.Second)
+			b := &fakeBackend{stalled: true, onLookup: func() { _ = syscall.Kill(syscall.Getpid(), syscall.SIGINT) }}
+			var out strings.Builder
+			err := tt.run(t, &out, io.Discard, b)
+			if !errors.Is(err, context.Canceled) || out.Len() != 0 || len(b.launched) != 0 {
+				t.Errorf("err = %v, out = %q, launched = %v; want a cancelled run and nothing else", err, out.String(), b.launched)
+			}
+		})
 	}
 }

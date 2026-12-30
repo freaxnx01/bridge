@@ -275,9 +275,9 @@ func (c *Client) agentTargetFor(ctx context.Context, slot, dir string) (focusTar
 //
 // It is wider than Live, which knows an agent by its directory only: Live is the
 // list nav shows, and must not gain rows from a tab label.
-func (c *Client) HostsAgent(slot string) (bool, error) {
+func (c *Client) HostsAgent(ctx context.Context, slot string) (bool, error) {
 	// The directory only selects a free pane, which is no agent either way.
-	target, err := c.agentTargetFor(context.Background(), slot, "")
+	target, err := c.agentTargetFor(ctx, slot, "")
 	if errors.Is(err, ErrNoSession) {
 		return false, nil
 	}
