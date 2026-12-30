@@ -207,17 +207,25 @@ func (c *Client) launchOnce(ctx context.Context, slot, dir string, spec agents.A
 		// already stale by the time the tab is created: a second Enter on the
 		// same row during that window would pass its own stale check and open a
 		// duplicate tab, which is precisely what attach-first exists to prevent.
-		target, err := c.targetFor(ctx, slot)
-		if _, isAgent := agentKinds[spec.Name]; err == nil && isAgent && target.pane == "" {
-			// Only the label matched. Focusing that tab would report success
-			// without the agent that was asked for.
-			target, err = c.staleTabTarget(ctx, slot, dir)
-			if err == nil && target.freePane != "" {
-				return c.restartAgent(ctx, target, slot, spec)
-			}
+		var target focusTarget
+		var err error
+		_, isAgent := agentKinds[spec.Name]
+		if isAgent {
+			target, err = c.agentTargetFor(ctx, slot, dir)
+		} else {
+			target, err = c.targetFor(ctx, slot)
+		}
+		if err == nil && target.freePane != "" {
+			return c.restartAgent(ctx, target, slot, spec)
 		}
 		if err == nil {
-			return c.call(ctx, nil, target.focusArgs()...)
+			if err := c.call(ctx, nil, target.focusArgs()...); err != nil {
+				return err
+			}
+			if isAgent && target.pane == "" {
+				return fmt.Errorf("focused the existing tab %q, but %s was not started because herdr reported no panes for that tab", slot, spec.Name)
+			}
+			return nil
 		}
 		if !errors.Is(err, ErrNoSession) {
 			return err
@@ -250,6 +258,32 @@ func (c *Client) launchOnce(ctx context.Context, slot, dir string, spec agents.A
 	}
 }
 
+// agentTargetFor is targetFor for a slot that is to run an agent. A tab matched
+// by its label alone is looked into, because focusing it would report success
+// without the agent that was asked for.
+func (c *Client) agentTargetFor(ctx context.Context, slot, dir string) (focusTarget, error) {
+	target, err := c.targetFor(ctx, slot)
+	if err != nil || target.pane != "" {
+		return target, err
+	}
+	return c.staleTabTarget(ctx, slot, dir)
+}
+
+// HostsAgent reports whether a launch of slot would find an agent already there,
+// by the rule Launch itself uses. A labelled tab without reported panes counts
+// as hosting one, since nothing rules it out.
+//
+// It is wider than Live, which knows an agent by its directory only: Live is the
+// list nav shows, and must not gain rows from a tab label.
+func (c *Client) HostsAgent(slot string) (bool, error) {
+	// The directory only selects a free pane, which is no agent either way.
+	target, err := c.agentTargetFor(context.Background(), slot, "")
+	if errors.Is(err, ErrNoSession) {
+		return false, nil
+	}
+	return err == nil && target.freePane == "", err
+}
+
 // staleTabTarget decides what a launch does about the tabs labelled slot when no
 // live agent matched the slot by directory:
 //
@@ -258,7 +292,8 @@ func (c *Client) launchOnce(ctx context.Context, slot, dir string, spec agents.A
 //   - only bridge's own pane, or shells that moved elsewhere: ErrNoSession, so
 //     the caller opens a new tab. `agent start` can use neither: it needs an idle
 //     shell and takes no cwd
-//   - no pane reported: focus the tab
+//   - no pane reported: the tab alone, so the caller can focus it but knows of no
+//     agent
 func (c *Client) staleTabTarget(ctx context.Context, slot, dir string) (focusTarget, error) {
 	tabs, err := c.tabList(ctx)
 	if err != nil {
@@ -316,8 +351,8 @@ func sameDir(a, b string) bool {
 //
 // It tries once. The backoff in startAgent waits for a new shell to settle; a
 // busy pane here may be running an editor for hours. It opens no second tab
-// either, because another bridge process may be starting the slot's agent in
-// this very pane. The user gets the tab and is told why it holds no agent.
+// either, nor tries another free pane, because another bridge process may be
+// starting the slot's agent in this very pane. The user gets the tab and is told why it holds no agent.
 func (c *Client) restartAgent(ctx context.Context, t focusTarget, slot string, spec agents.AgentSpec) error {
 	args, err := c.startArgs(ctx, t.freePane, slot, spec)
 	if err != nil {

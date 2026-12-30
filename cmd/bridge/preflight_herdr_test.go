@@ -8,6 +8,7 @@ import (
 
 	"github.com/freaxnx01/bridge/internal/agents"
 	"github.com/freaxnx01/bridge/internal/core"
+	"github.com/freaxnx01/bridge/internal/herdr"
 	"github.com/freaxnx01/bridge/internal/launcher"
 )
 
@@ -19,7 +20,7 @@ type fakeBackend struct {
 	live      []core.Session
 	liveErr   error
 	launched  []string // slots passed to Launch
-	liveCalls int      // number of Live lookups
+	liveCalls int      // number of live lookups, by Live or HostsAgent
 }
 
 func (f *fakeBackend) Launch(slot, dir string, spec agents.AgentSpec) (launcher.Plan, error) {
@@ -30,6 +31,15 @@ func (f *fakeBackend) Attach(string) (launcher.Plan, error) { return f.plan, nil
 func (f *fakeBackend) Live() ([]core.Session, error) {
 	f.liveCalls++
 	return f.live, f.liveErr
+}
+func (f *fakeBackend) HostsAgent(slot string) (bool, error) {
+	sessions, err := f.Live()
+	for _, s := range sessions {
+		if s.SlotID == slot {
+			return true, err
+		}
+	}
+	return false, err
 }
 
 var testSpec = agents.AgentSpec{Name: "claude", Bin: "claude"}
@@ -190,5 +200,26 @@ func TestBackendSlotLive(t *testing.T) {
 				t.Errorf("backendSlotLive = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// An agent in a worktree outside .worktrees/ runs under a directory that maps to
+// another slot id, so only the tab label ties it to this slot. Launch focuses
+// it; the pre-launch pull must see it too, or it changes the tree under it (#90).
+func TestSkipPreLaunchSync_AgentKnownOnlyByTabLabel_SkipsThePull(t *testing.T) {
+	t.Setenv("BRIDGE_NO_SYNC", "")
+	client := &herdr.Client{Run: func(_ context.Context, args ...string) ([]byte, error) {
+		const agent = `{"agent":"claude","agent_status":"idle","cwd":"/elsewhere/wt","pane_id":"w1:p1","tab_id":"w1:t1"}`
+		switch args[0] {
+		case "agent":
+			return []byte(`{"result":{"agents":[` + agent + `]}}`), nil
+		case "pane":
+			return []byte(`{"result":{"panes":[` + agent + `]}}`), nil
+		default:
+			return []byte(`{"result":{"tabs":[{"tab_id":"w1:t1","label":"bridge-wt-foo"}]}}`), nil
+		}
+	}}
+	if !skipPreLaunchSync(client, "bridge-wt-foo", false) {
+		t.Error("the pull would run under the live agent that Launch is about to focus")
 	}
 }

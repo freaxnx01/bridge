@@ -52,7 +52,15 @@ func launchViaBackend(ctx context.Context, out io.Writer, b launcher.Backend, sl
 	return shellbridge.EmitCancel(out)
 }
 
-// backendSlotLive reports whether the backend hosts a session for slot.
+// slotBackend is a launcher.Backend that can also tell whether a launch of slot
+// would find an agent already running.
+type slotBackend interface {
+	launcher.Backend
+	HostsAgent(slot string) (bool, error)
+}
+
+// backendSlotLive reports whether the backend hosts an agent for slot, by the
+// same rule its Launch uses to reuse one.
 //
 // A failed lookup counts as live. The only caller gates the pre-launch
 // `git pull` on this (#90), and pulling under an agent that may well be running
@@ -60,22 +68,14 @@ func launchViaBackend(ctx context.Context, out io.Writer, b launcher.Backend, sl
 //
 // A Herdr tab that outlived its agent is deliberately not live: nothing runs in
 // it, so the pull is safe before the launch that follows starts the agent again.
-func backendSlotLive(b launcher.Backend, slot string) bool {
-	sessions, err := b.Live()
-	if err != nil {
-		return true
-	}
-	for _, s := range sessions {
-		if s.SlotID == slot {
-			return true
-		}
-	}
-	return false
+func backendSlotLive(b slotBackend, slot string) bool {
+	hosted, err := b.HostsAgent(slot)
+	return err != nil || hosted
 }
 
 // skipPreLaunchSync reports whether the pre-launch `git pull` must not run for
 // slot. It asks the backend only when the pull is not already disabled.
-func skipPreLaunchSync(b launcher.Backend, slot string, noSync bool) bool {
+func skipPreLaunchSync(b slotBackend, slot string, noSync bool) bool {
 	return noSync || os.Getenv("BRIDGE_NO_SYNC") != "" || backendSlotLive(b, slot)
 }
 
@@ -114,7 +114,7 @@ func runHerdrLaunch(out, notice io.Writer, b launcher.Backend, slot, dir string,
 // finalizeLaunch's own live check asks tmux, which under Herdr always says no,
 // so without this a reattach would `git pull` under the running agent — the
 // thing #90 guards against.
-func herdrOpen(out, notice io.Writer, b launcher.Backend, t launchTarget, noSync bool) error {
+func herdrOpen(out, notice io.Writer, b slotBackend, t launchTarget, noSync bool) error {
 	finalizeLaunch(&t, skipPreLaunchSync(b, t.Slot, noSync))
 	return runHerdrLaunch(out, notice, b, t.Slot, t.WorkDir, t.Spec)
 }
@@ -125,7 +125,7 @@ func herdrOpen(out, notice io.Writer, b launcher.Backend, t launchTarget, noSync
 // A launch failure is returned rather than falling back to `cd`, as the tmux
 // pickers do for a failed LaunchArgv — under Herdr a failure means the Herdr
 // server is unreachable, which the user needs to hear about.
-func herdrPickerLaunch(out, notice io.Writer, b launcher.Backend, repo core.Repo) error {
+func herdrPickerLaunch(out, notice io.Writer, b slotBackend, repo core.Repo) error {
 	slot := slotIDFor(repo, "")
 	maybePreLaunchSync(repo.Path, slot, skipPreLaunchSync(b, slot, false))
 	spec, ok := resolveDefaultAgent()
