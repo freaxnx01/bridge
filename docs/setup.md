@@ -48,21 +48,22 @@ grep -q '.local/bin' ~/.bashrc || echo 'export PATH="$HOME/.local/bin:$PATH"' >>
 > [step 3 (clone bridge)](#3-install-bridge-binary--shim) first if you're going
 > top-to-bottom, then come back here.
 
-Bridge needs the Go version pinned in `go.mod` (currently **1.26.10**). The repo
-fetches the exact version into `~/.local/go` for you (works on x86_64 and
-arm64, Linux and macOS):
+Bridge needs the Go version on the `go` line of `go.mod`. The repo fetches that
+exact version into `~/.local/go` for you (works on x86_64 and arm64, Linux and
+macOS):
 
 ```bash
 # from the cloned repo dir (step 3):
 just install-go-toolchain
 echo 'export PATH="$HOME/.local/go/bin:$PATH"' >> ~/.bashrc
 exec bash -l
-go version            # → go1.26.10 ...
+go version            # → the version from go.mod's go line
 ```
 
 Install `just` first if missing: `apt/dnf/pacman install just`, or
-`brew install just`. (If your distro already ships Go ≥ 1.26.10 you can skip this
-and use the system Go.)
+`brew install just`. (If your distro already ships that Go version or newer you
+can skip this and use the system Go.) To move the pin forward, see
+[Bumping the Go version](#bumping-the-go-version).
 
 ---
 
@@ -253,6 +254,38 @@ open a new terminal (the running shell still has the old shim function loaded).
 **Working across sessions:** see *Working across sessions* in `CLAUDE.md` —
 fetch before branching, push on commit, isolate concurrent work with
 `bridge -w`, delete branches on merge.
+
+### Bumping the Go version
+
+CI installs exactly the patch named on the `go` line of `go.mod`, so nothing
+upgrades by itself. Bump it when the daily scheduled `govulncheck` run on `main`
+goes red — it opens an issue titled `ci: scheduled govulncheck on main failed` —
+or when you simply want a newer Go patch.
+
+1. Edit only the `go` line (there is no `toolchain` line to keep in sync):
+
+   ```bash
+   go mod edit -go=1.26.N
+   ```
+
+2. Install the new toolchain and confirm it is the one on `PATH`:
+
+   ```bash
+   just install-go-toolchain
+   go version            # → go1.26.N ...
+   ```
+
+3. Verify locally — the same three gates CI runs:
+
+   ```bash
+   go build ./... && go test ./... && govulncheck ./...
+   ```
+
+4. Open a PR titled `fix(deps): bump Go to 1.26.N for <GO-ID>` (precedent:
+   #377, #444). It is a `fix` because the shipped binary changes. No other file
+   names the version — CI reads `go.mod`.
+5. Once the PR has merged and `main` is green, close the scheduled-failure
+   issue.
 
 ---
 
